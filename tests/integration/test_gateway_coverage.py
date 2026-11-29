@@ -660,3 +660,21 @@ async def test_a_server_being_restarted_reads_as_starting(config_manager, monkey
     config_manager.modify_server("srv", command="new")
     await gateway.reconcile_servers()
     assert seen == ["starting"]          # not "stopped" between the stop and the start
+
+
+@pytest.mark.asyncio
+async def test_a_granted_server_is_never_reported_as_not_granted(config_manager):
+    # Its cached tool list can still name a tool it no longer offers.
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ListToolsResult
+    config_manager.add_server("mine", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "mine", tool="*")
+    gateway = make_gateway(config_manager)
+    proc = make_mock_process("mine", ["gone"])
+    proc.list_tools = AsyncMock(return_value=ListToolsResult(tools=[]))   # no longer offered
+    gateway.daemon.shared_processes["mine"] = proc
+
+    with pytest.raises(McpError):
+        await gateway._call_tool_for_agent("agent", "gone", {})
+    assert "not granted" not in gateway.event_log.recent()[-1].reason

@@ -358,10 +358,15 @@ class SteerholmGateway:
                 return server_name, unreachable
         return None, unreachable
 
-    def _server_with_tool(self, tool_name: str) -> Optional[str]:
-        """A running server that offers `tool_name`, from the tools it listed when
-        it started — none of it is shown to the agent, so no server is asked."""
+    def _ungranted_server_with_tool(self, policy: AgentPolicy, tool_name: str) -> Optional[str]:
+        """A running server the agent is not granted that offers `tool_name`, from
+        the tools it listed when it started — none of it is shown to the agent, so
+        no server is asked. The granted ones were already searched."""
+        granted = {s.name for s in self.config_manager.list_servers()
+                   if s.id in policy.permissions}
         for server_name, process in self.daemon.shared_processes.items():
+            if server_name in granted:
+                continue
             if any(tool.name == tool_name for tool in process.tools):
                 return server_name
         return None
@@ -390,7 +395,7 @@ class SteerholmGateway:
                 # The agent is told only that it has no such tool: naming a server
                 # it was not granted would describe what it may not see. The audit
                 # log, which the user reads, says which server has it.
-                ungranted = self._server_with_tool(name)
+                ungranted = self._ungranted_server_with_tool(policy, name)
                 reason = (f"Tool '{name}' is on server '{ungranted}', which is not "
                           "granted to this agent." if ungranted
                           else f"Tool '{name}' not found on any added server.")
