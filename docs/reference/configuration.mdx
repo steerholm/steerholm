@@ -71,9 +71,9 @@ other users on the machine. Steerholm re-applies these permissions on startup, s
 an existing install is tightened automatically after an upgrade. On Windows,
 per-user `AppData` already provides this isolation via ACLs.
 
-State files are written whole — to a temporary file, flushed to disk, then
-renamed into place — and as UTF-8, so a crash or a full disk never leaves one
-half-written.
+`config.json`, the policy files and the schema marker are written whole — to a
+temporary file, flushed to disk, then renamed into place — and as UTF-8, so a
+crash or a full disk never leaves one half-written.
 
 ## config.json
 
