@@ -221,7 +221,8 @@ async def test_resolve_tool_server_logs_and_returns_none_on_error(config_manager
     proc.list_tools = AsyncMock(side_effect=RuntimeError("boom"))
     gateway.daemon.shared_processes["srv"] = proc
     # Not found among the servers that answered — and the one that failed is named.
-    assert await gateway._resolve_tool_server("agent", "t") == (None, ["srv"])
+    policy = gateway._load_agent_policy("agent")
+    assert await gateway._resolve_tool_server(policy, "t") == (None, ["srv"])
 
 
 @pytest.mark.asyncio
@@ -555,3 +556,107 @@ def test_the_daemon_keeps_the_config_it_loaded(config_manager):
     gateway = make_gateway(config_manager)
     config_mod.CONFIG_FILE.write_text('{"servers": {}, "agents": {}}', encoding="utf-8")
     assert gateway._authenticate_authorization_header(f"Bearer {key}") == "coder"
+
+
+# ─── independent fixes ──────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_server_refusing_an_allowed_call_is_logged_as_an_error(config_manager):
+    from mcp.shared.exceptions import McpError
+    from mcp.types import ErrorData
+    config_manager.add_server("srv", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "srv", tool="*")
+    gateway = make_gateway(config_manager)
+    proc = make_mock_process("srv", ["t"])
+    proc.call_tool = AsyncMock(side_effect=McpError(ErrorData(code=-32000, message="nope")))
+    gateway.daemon.shared_processes["srv"] = proc
+
+    with pytest.raises(McpError):
+        await gateway._call_tool_for_agent("agent", "t", {})
+    assert gateway.event_log.recent()[-1].decision == "error"
+
+
+@pytest.mark.asyncio
+async def test_a_tool_on_a_server_not_granted_is_logged_as_not_granted(config_manager):
+    from mcp.shared.exceptions import McpError
+    config_manager.add_server("mine", command="echo")
+    config_manager.add_server("theirs", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "mine", tool="*")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["mine"] = make_mock_process("mine", ["read"])
+    gateway.daemon.shared_processes["theirs"] = make_mock_process("theirs", ["delete"])
+
+    with pytest.raises(McpError) as raised:
+        await gateway._call_tool_for_agent("agent", "delete", {})
+
+    # The agent is not told which server has it; the audit log is.
+    assert "theirs" not in raised.value.error.message
+    event = gateway.event_log.recent()[-1]
+    assert event.decision == "denied"
+    assert event.reason == "Tool 'delete' is on server 'theirs', which is not granted to this agent."
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_reads_the_policy_once(config_manager, monkeypatch):
+    config_manager.add_server("srv", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "srv", tool="*")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["srv"] = make_mock_process("srv", ["t"])
+    reads = []
+    real = config_manager.load_policy
+    monkeypatch.setattr(config_manager, "load_policy", lambda name: reads.append(name) or real(name))
+
+    await gateway._call_tool_for_agent("agent", "t", {})
+    assert reads == ["agent"]
+
+
+@pytest.mark.asyncio
+async def test_servers_waiting_their_turn_read_as_starting(config_manager, monkeypatch):
+    # The reconcile starts servers one at a time; the ones it has not reached yet
+    # used to read "stopped".
+    from steerholm import process_manager as pm
+
+    release = asyncio.Event()
+
+    async def slow_start(self):
+        await release.wait()
+
+    monkeypatch.setattr(pm.ServerProcess, "start", slow_start)
+    config_manager.add_server("one", command="x")
+    config_manager.add_server("two", command="y")
+    gateway = make_gateway(config_manager)
+
+    gateway._reconcile_in_background()
+    await asyncio.sleep(0)
+    status = gateway.server_status()
+    assert (status["one"]["state"], status["two"]["state"]) == ("starting", "starting")
+
+    release.set()
+    await asyncio.gather(*gateway._background)
+
+
+@pytest.mark.asyncio
+async def test_a_server_being_restarted_reads_as_starting(config_manager, monkeypatch):
+    from steerholm import process_manager as pm
+
+    config_manager.add_server("srv", command="old")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["srv"] = make_mock_process("srv", ["t"])
+    seen = []
+
+    async def stop_then_look(name):
+        gateway.daemon.shared_processes.pop(name, None)
+        gateway.daemon.server_health.pop(name, None)
+
+    async def start_and_look(self):
+        seen.append(gateway.server_status()["srv"]["state"])
+
+    monkeypatch.setattr(gateway.daemon, "stop_shared_server", stop_then_look)
+    monkeypatch.setattr(pm.ServerProcess, "start", start_and_look)
+    config_manager.modify_server("srv", command="new")
+    await gateway.reconcile_servers()
+    assert seen == ["starting"]          # not "stopped" between the stop and the start

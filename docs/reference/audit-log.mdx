@@ -43,7 +43,7 @@ the log streams into `jq` or a log shipper without a parser:
 | `tool` | `string` | Tool the agent asked for |
 | `server` | `string` | Server name that owns the tool. When servers did not answer, the server(s) that did not, comma-separated. `null` if no granted server has the tool |
 | `server_id` | `string` | Immutable server id; `null` when `server` is `null` or names more than one |
-| `decision` | `string` | `allowed`, `denied` (policy refused it), or `error` (server down or unexpected failure) |
+| `decision` | `string` | `allowed`, `denied` (policy refused it), or `error` (server down, or it failed during the call) |
 | `reason` | `string` | Why it was refused or what failed; `null` when allowed |
 | `result` | `string` | `ok` if the call completed, else `error` |
 | `latency_ms` | `number` | How long the call took |

@@ -1,6 +1,5 @@
 import re
 import sys
-from fnmatch import fnmatch
 from functools import lru_cache
 from typing import Dict, Any, Optional, List
 from .models import AgentPolicy, ToolPermission, ArgumentPolicy
@@ -29,7 +28,7 @@ class PermissionEngine:
 
         matched_permission: Optional[ToolPermission] = None
         for perm in allowed_tools:
-            if fnmatch(tool_name, perm.name):
+            if glob_matches(perm.name, tool_name):
                 matched_permission = perm
                 break
 

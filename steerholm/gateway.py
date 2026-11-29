@@ -6,7 +6,6 @@ import socket
 import time
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
-from fnmatch import fnmatch
 from http import HTTPStatus
 from typing import List, Optional
 
@@ -27,7 +26,7 @@ from .config import ConfigManager
 from .errors import AUTHORIZATION_DENIED_CODE, authorization_denied, server_unavailable
 from .events import DecisionEvent, EventLog, now_iso, read_events, summarize_args
 from .models import AgentPolicy
-from .permissions import PermissionEngine
+from .permissions import PermissionEngine, glob_matches
 from .process_manager import SteerholmDaemon
 
 logger = logging.getLogger("steerholm")
@@ -324,7 +323,7 @@ class SteerholmGateway:
                 server_tools = await process.list_tools()
                 for tool in server_tools.tools:
                     for perm in policy.permissions.get(server_id, []):
-                        if fnmatch(tool.name, perm.name):
+                        if glob_matches(perm.name, tool.name):
                             all_tools.append(tool)
                             break
             except Exception as e:
@@ -332,14 +331,13 @@ class SteerholmGateway:
 
         return all_tools
 
-    async def _resolve_tool_server(self, agent_name: str, tool_name: str):
+    async def _resolve_tool_server(self, policy: AgentPolicy, tool_name: str):
         """(the granted server that has `tool_name`, granted servers that did not answer).
 
         The second matters when the first is None: a server that is down — its
         process gone, or not running at all — may be the one with the tool, so
         "not found" would report an outage as a policy denial.
         """
-        policy = self._load_agent_policy(agent_name)
         names = {s.id: s.name for s in self.config_manager.list_servers() if s.id}
         unreachable = []
         for server_id in policy.permissions:
@@ -360,6 +358,14 @@ class SteerholmGateway:
                 return server_name, unreachable
         return None, unreachable
 
+    def _server_with_tool(self, tool_name: str) -> Optional[str]:
+        """A running server that offers `tool_name`, from the tools it listed when
+        it started — none of it is shown to the agent, so no server is asked."""
+        for server_name, process in self.daemon.shared_processes.items():
+            if any(tool.name == tool_name for tool in process.tools):
+                return server_name
+        return None
+
     async def _call_tool_for_agent(
         self, agent_name: str, name: str, arguments: dict
     ) -> types.CallToolResult:
@@ -372,7 +378,7 @@ class SteerholmGateway:
         try:
             policy = self._load_agent_policy(agent_name)
             engine = PermissionEngine(policy)
-            server_name, unreachable = await self._resolve_tool_server(agent_name, name)
+            server_name, unreachable = await self._resolve_tool_server(policy, name)
 
             if not server_name and unreachable:
                 # Logged as an error against that server, not as a denial.
@@ -381,8 +387,15 @@ class SteerholmGateway:
                           f"{server_name} did not answer.")
                 raise server_unavailable(server_name)
             if not server_name:
-                reason = f"Tool '{name}' not found on any added server."
-                raise authorization_denied(reason)
+                # The agent is told only that it has no such tool: naming a server
+                # it was not granted would describe what it may not see. The audit
+                # log, which the user reads, says which server has it.
+                ungranted = self._server_with_tool(name)
+                reason = (f"Tool '{name}' is on server '{ungranted}', which is not "
+                          "granted to this agent." if ungranted
+                          else f"Tool '{name}' not found on any added server.")
+                raise authorization_denied(
+                    f"Tool '{name}' not found on any server this agent can use.")
 
             process = self.daemon.get_shared_process(server_name)
             if not process or not process.session:
@@ -400,9 +413,12 @@ class SteerholmGateway:
                 result_status = "ok"
                 return result
             except Exception as e:
+                # Allowed, then the server failed: an error, not an allowed call.
+                decision = "error"
                 if hasattr(e, "error"):
                     raise
                 logger.error(f"Error calling tool '{name}' on '{server_name}': {e}")
+                reason = f"Server '{server_name}' failed during the call: {e}"
                 raise server_unavailable(server_name)
         except asyncio.CancelledError:
             # A disconnected / timed-out call was never adjudicated — don't record
@@ -486,6 +502,7 @@ class SteerholmGateway:
                 server = desired[name]
                 if self.daemon.get_shared_process(name) is not None:
                     await _stop(name)  # changed or dead -> restart
+                    self.daemon.mark_starting(name)   # stopping cleared it
                 try:
                     await self.daemon.start_shared_server(server)
                     started.append(name)
@@ -519,6 +536,10 @@ class SteerholmGateway:
         }
 
     def _reconcile_in_background(self) -> None:
+        # The reconcile starts servers one at a time; until it reaches one, status
+        # would read "stopped" for a server that is about to start.
+        for name in self._reconcile_plan()["starting"]:
+            self.daemon.mark_starting(name)
         task = asyncio.create_task(self._reconcile_logged())
         self._background.add(task)
         task.add_done_callback(self._background.discard)

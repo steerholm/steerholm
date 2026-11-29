@@ -151,7 +151,7 @@ async def test_server_unavailable_records_error_not_denied(config_manager, monke
 
 
 @pytest.mark.asyncio
-async def test_allowed_but_downstream_error_stays_allowed(config_manager):
+async def test_a_server_failing_during_an_allowed_call_is_an_error(config_manager):
     from mcp.shared.exceptions import McpError
     config_manager.add_server("srv", command="echo")
     config_manager.add_agent("agent")
@@ -168,8 +168,11 @@ async def test_allowed_but_downstream_error_stays_allowed(config_manager):
     events = gateway.event_log.recent()
     assert len(events) == 1          # exactly one event per call
     e = events[0]
-    assert e.decision == "allowed"   # policy permitted it (a downstream error is not a denial)
-    assert e.result == "error"       # but the tool call failed
+    # Policy permitted it, then the server failed: logged as an error (not a
+    # denial, and not an allowed call), so `holm log --status error` finds it.
+    assert e.decision == "error"
+    assert e.result == "error"
+    assert "Server 'srv' failed during the call: kaboom" in e.reason
 
 
 @pytest.mark.asyncio

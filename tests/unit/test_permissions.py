@@ -388,3 +388,14 @@ class TestGlobArgumentPolicies:
     def test_on_windows(self, monkeypatch, pattern, value, allowed):
         monkeypatch.setattr("sys.platform", "win32")
         assert self._allows(pattern, value) is allowed
+
+
+def test_tool_patterns_follow_the_same_glob_rule_as_arguments():
+    # They used fnmatch, whose `*` crosses `/`; now one rule covers both.
+    from steerholm.models import AgentPolicy, ToolPermission
+    from steerholm.permissions import PermissionEngine
+    engine = PermissionEngine(AgentPolicy(agent_id="agt_1", permissions={
+        "srv": [ToolPermission(name="read_*", policies=[])]}))
+    assert engine.check_permission("srv", "read_file")
+    with pytest.raises(Exception, match="not allowed"):
+        engine.check_permission("srv", "read_dir/x")

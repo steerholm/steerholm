@@ -37,6 +37,15 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ### Fixed
 
+- A call that policy allowed but the server then failed is logged as `error`,
+  not `allowed`, so `holm log --status error` finds it.
+- `holm list servers` and `show server` show `starting` for servers the daemon
+  is about to start or is restarting, not `stopped`.
+- A call to a tool on a server the agent is not granted is logged with that as
+  the reason, naming the server; it was logged as "not found". The agent is told
+  only that it has no such tool.
+- `--tool` patterns follow the same glob rule as argument policies, so `*` no
+  longer matches `/` in a tool name.
 - `holm grant` refuses an agent whose policy file cannot be read, instead of
   writing a new policy over it that held only the new grant and dropped the
   rest. `holm revoke` refuses it too, instead of reporting nothing to revoke.

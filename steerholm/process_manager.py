@@ -190,6 +190,10 @@ class SteerholmDaemon:
             return_exceptions=True,
         )
 
+    def mark_starting(self, name: str) -> None:
+        """Report a server as starting before its start is reached."""
+        self.server_health[name] = ServerHealth(state="starting")
+
     def get_shared_process(self, name: str) -> Optional[ServerProcess]:
         return self.shared_processes.get(name)
 

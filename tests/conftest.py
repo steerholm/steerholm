@@ -333,6 +333,7 @@ def make_mock_process(server_name: str, tool_names: list[str]) -> ServerProcess:
         for name in tool_names
     ]
 
+    proc.tools = mock_tools          # what a started server cached
     proc.list_tools = AsyncMock(return_value=ListToolsResult(tools=mock_tools))
     proc.call_tool = AsyncMock(
         return_value=CallToolResult(
