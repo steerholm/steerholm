@@ -37,6 +37,9 @@ Register a new MCP server. Provide `--command` for stdio servers or `--url` for
 HTTP servers (not both); the server type is inferred. Pass config or secrets to a
 stdio server with `--env` (repeatable).
 
+The account that adds a server owns it, and the server runs as that account.
+Add it as the user it should run as: run as root, the command is refused.
+
 ```bash
 # Stdio server
 holm add server git \
@@ -127,8 +130,8 @@ is gone.
 
 ### holm list servers
 
-Show all servers with their transport type and live status: state, uptime, and
-tool count.
+Show all servers with their owner, transport type and live status: state,
+uptime, and tool count.
 
 ```bash
 holm list servers
@@ -136,7 +139,7 @@ holm list servers
 
 ### holm show server
 
-Show a server's id and configuration, its live status, the tools it provides, and
+Show a server's id, owner and configuration, its live status, the tools it provides, and
 which agents have been granted access to it. The id is what `holm log --server`
 takes to isolate one server's history from a reused name.
 
@@ -168,7 +171,7 @@ holm add agent my-agent
 
 ### holm list agents
 
-Show all agents and their access-key prefixes.
+Show all agents, their owners and their access-key prefixes.
 
 ```bash
 holm list agents
@@ -176,7 +179,7 @@ holm list agents
 
 ### holm show agent
 
-Show an agent: its id and access-key prefix, everything it can reach (server →
+Show an agent: its id, owner and access-key prefix, everything it can reach (server →
 tools → argument constraints), and how to connect it with its key. The id is what
 `holm log --agent` takes to isolate one agent's history from a reused name.
 

@@ -1939,3 +1939,31 @@ def test_print_plan_names_what_starts_and_stops(capsys):
     assert "Daemon is stopping: beta" in out
     assert "Daemon is starting: alpha" in out
     assert "holm show server alpha" in out
+
+
+# ─── owners ─────────────────────────────────────────────────────────
+
+
+def test_add_records_the_caller_as_owner_and_list_shows_it(cli):
+    from steerholm.admin import account_name, own_identity
+    me = account_name(own_identity())
+    runner.invoke(app, ["add", "server", "git", "--command", "echo"])
+    runner.invoke(app, ["add", "agent", "coder"])
+    cli.reload()
+    assert cli.get_server("git").owner.id == own_identity()
+    assert cli.get_agent("coder").owner.name == me
+    assert me in runner.invoke(app, ["list", "servers"]).output
+    assert me in runner.invoke(app, ["list", "agents"]).output
+    assert f"Owner: {me}" in runner.invoke(app, ["show", "server", "git"]).output
+    assert f"Owner: {me}" in runner.invoke(app, ["show", "agent", "coder"]).output
+
+
+def test_modify_and_rotate_keep_the_owner(cli):
+    from steerholm.models import Owner
+    owner = Owner(id="uid:4242", name="ana")
+    cli.add_server("git", command="old", owner=owner)
+    cli.add_agent("coder", owner=owner)
+    cli.modify_server("git", command="new")
+    cli.rotate_agent_key("coder")
+    assert cli.get_server("git").owner == owner
+    assert cli.get_agent("coder").owner == owner

@@ -85,8 +85,9 @@ class TestServerChanges:
 
         monkeypatch.setattr(pm.ServerProcess, "start", slow_start)
         gateway = make_gateway(config_manager)
+        from steerholm.admin import own_identity
         plan = await asyncio.wait_for(gateway.admin_handlers()["add_server"](
-            "uid:0", {"name": "slow", "command": "never-mind"}), 5)
+            own_identity(), {"name": "slow", "command": "never-mind"}), 5)
         assert plan == {"starting": ["slow"], "stopping": []}
         await asyncio.sleep(0)
         assert gateway.daemon.get_server_health("slow").state == "starting"

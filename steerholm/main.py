@@ -394,6 +394,7 @@ def list_servers():
 
     table = Table(title="Servers")
     table.add_column("Name", style="cyan")
+    table.add_column("Owner")
     table.add_column("Command", style="magenta")
     table.add_column("Type", style="green")
     table.add_column("Status")
@@ -404,6 +405,7 @@ def list_servers():
         state = st.get("state", "stopped")
         table.add_row(
             escape(server["name"]),
+            escape(server["owner"] or "-"),
             escape(server["command"] or server["url"]),
             server["type"],
             _status_markup(state),
@@ -461,6 +463,8 @@ def show_server(name: str):
     console.print(f"[bold]Name:[/bold] {escape(server['name'])}")
     if server["id"]:
         console.print(f"[bold]ID:[/bold] {server['id']}")
+    if server["owner"]:
+        console.print(f"[bold]Owner:[/bold] {escape(server['owner'])} [dim](it runs as this account)[/dim]")
     if server["command"]:
         console.print(f"[bold]Command:[/bold] {escape(server['command'])}")
     if server["url"]:
@@ -688,9 +692,10 @@ def list_agents():
 
     table = Table(title="Agents")
     table.add_column("Name", style="cyan")
+    table.add_column("Owner")
     table.add_column("Access key", style="magenta")
     for agent in agents:
-        table.add_row(escape(agent["name"]), agent["key_prefix"])
+        table.add_row(escape(agent["name"]), escape(agent["owner"] or "-"), agent["key_prefix"])
     console.print(table)
 
 
@@ -709,6 +714,8 @@ def show_agent(name: str):
     console.print(f"[bold]Agent:[/bold] {escape(agent['name'])}")
     if agent["id"]:
         console.print(f"[bold]ID:[/bold] {agent['id']}")
+    if agent["owner"]:
+        console.print(f"[bold]Owner:[/bold] {escape(agent['owner'])}")
     console.print(f"[bold]Access key:[/bold] {agent['key_prefix']}")
 
     if not agent["access"]:

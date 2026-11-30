@@ -8,6 +8,12 @@ class ServerType(str, Enum):
     http = "http"
 
 
+class Owner(BaseModel):
+    """The account that added an agent or server. A server runs as its owner."""
+    id: str = Field(..., description="uid:<n> on Linux and macOS, the account's SID on Windows")
+    name: str = Field(..., description="The account's name when it was recorded, for display")
+
+
 class Server(BaseModel):
     name: str = Field(..., description="Unique name of the server")
     # Immutable id, minted once at creation. A name can be reused by removing and
@@ -23,6 +29,7 @@ class Server(BaseModel):
     server_type: ServerType = Field(
         default=ServerType.stdio, description="Type of MCP server connection"
     )
+    owner: Optional[Owner] = Field(default=None, description="The account it runs as")
 
 
 class ArgumentPolicy(BaseModel):
@@ -67,6 +74,7 @@ class Agent(BaseModel):
     # already holds in plaintext. Optional: entries written while the hash still
     # lived in the OS keyring load as None and need `holm rotate agent`.
     key_hash: Optional[str] = Field(default=None, description="bcrypt hash of the access key")
+    owner: Optional[Owner] = Field(default=None, description="The account that added it")
 
 
 class AuditSettings(BaseModel):

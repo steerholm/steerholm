@@ -1480,3 +1480,37 @@ async def test_the_daemon_does_not_upgrade_under_one_holding_the_channel(config_
     with pytest.raises(SystemExit):
         await run_daemon("127.0.0.1", 0)
     assert not MigrationStore(_cfg.CONFIG_DIR).version_file.exists()     # untouched
+
+
+# ─── m0003: owners ──────────────────────────────────────────────────
+
+
+def test_m0003_gives_every_server_and_agent_the_account_it_runs_as(state):
+    from steerholm.admin import account_name, own_identity
+    from steerholm.migrations import m0003_owners
+
+    store = MigrationStore(state)
+    store.write_config({
+        "servers": {"git": {"name": "git"}, "mine": {"name": "mine",
+                    "owner": {"id": "uid:4242", "name": "kept"}}},
+        "agents": {"bob": {"name": "bob"}},
+    })
+    m0003_owners.migrate(store)
+
+    config = store.read_config()
+    me = {"id": own_identity(), "name": account_name(own_identity())}
+    assert config["servers"]["git"]["owner"] == me
+    assert config["agents"]["bob"]["owner"] == me
+    assert config["servers"]["mine"]["owner"] == {"id": "uid:4242", "name": "kept"}   # left alone
+
+    m0003_owners.migrate(store)                        # runs again without changing anything
+    assert store.read_config() == config
+
+
+def test_m0003_with_no_config_does_nothing(state):
+    from steerholm.migrations import m0003_owners
+    store = MigrationStore(state)
+    if store.config_file.exists():
+        store.config_file.unlink()
+    m0003_owners.migrate(store)
+    assert not store.config_file.exists()

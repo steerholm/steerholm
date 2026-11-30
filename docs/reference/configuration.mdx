@@ -131,6 +131,7 @@ the file cannot be loaded, the daemon refuses to start.
 | `url` | `string` | Server URL (HTTP servers) |
 | `env` | `object` | Extra environment variables passed to a stdio server |
 | `server_type` | `"stdio"` or `"http"` | Transport type (inferred from `--command` or `--url`) |
+| `owner` | `object` | The account that added it — `id` (`uid:<n>` on Linux and macOS, the SID on Windows) and `name`. A server runs as its owner; changing it keeps the owner |
 
 <Note>
   Set `env` from the CLI: `holm add server <name> --command "..." --env KEY=VALUE`
@@ -152,6 +153,7 @@ the file cannot be loaded, the daemon refuses to start.
 | `id` | `string` | Immutable id, minted at creation and kept across key rotation. Names the agent's policy file, and grants point at this rather than the name |
 | `key_prefix` | `string` | First 15 chars of the access key (display only) |
 | `key_hash` | `string` | bcrypt hash of the access key — verifies a key, cannot be turned back into one |
+| `owner` | `object` | The account that added it — `id` and `name`, as for servers |
 
 The `id` is what distinguishes two agents that have shared a name — the
 [audit log](/reference/audit-log) records it, and `holm log --agent <id>`

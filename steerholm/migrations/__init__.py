@@ -32,11 +32,12 @@ from ..files import fsync_dir, restrict
 from .store import MigrationStore, StateError
 from . import m0001_id_keyed_grants
 from . import m0002_key_hash_in_config
+from . import m0003_owners
 
 logger = logging.getLogger("steerholm.migrations")
 
 # What this build knows how to produce.
-CURRENT_VERSION = 2
+CURRENT_VERSION = 3
 
 # State with no version marker predates versioning. Both releases that could
 # have written one (0.1.0, 0.1.1) wrote the same shape, so the baseline is a
@@ -78,6 +79,7 @@ SCRATCH_DIR = ".displaced-v{step}"
 MIGRATIONS = {
     1: m0001_id_keyed_grants.migrate,
     2: m0002_key_hash_in_config.migrate,
+    3: m0003_owners.migrate,
 }
 
 MARKER_DIR, MARKER_FILE = "migrations", "version"

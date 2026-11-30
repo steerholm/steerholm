@@ -67,6 +67,30 @@ def own_identity() -> str:
     return f"uid:{os.getuid()}"
 
 
+# Accounts that can own nothing that runs: root, and on Windows SYSTEM,
+# LocalService and NetworkService. A server runs as its owner, and the spawner
+# never launches as these.
+_SYSTEM_ACCOUNTS = {"uid:0", "S-1-5-18", "S-1-5-19", "S-1-5-20"}
+
+
+def is_system_account(identity: str) -> bool:
+    return identity in _SYSTEM_ACCOUNTS
+
+
+def account_name(identity: str) -> str:
+    """The name of the account an identity stands for, or the identity itself
+    if it no longer resolves (an account since deleted)."""
+    try:
+        if identity.startswith("uid:"):
+            import pwd
+            return pwd.getpwuid(int(identity[4:])).pw_name
+        if os.name == "nt":
+            return _sid_account_name(identity)
+    except (KeyError, ValueError, OSError, ImportError):    # ImportError: no pwd on Windows
+        pass
+    return identity
+
+
 def _peer_uid(sock: socket.socket) -> int:
     if hasattr(socket, "SO_PEERCRED"):                     # Linux
         creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
@@ -103,6 +127,11 @@ if os.name == "nt":
         wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
     )
     _advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    _advapi32.ConvertStringSidToSidW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p))
+    _advapi32.LookupAccountSidW.argtypes = (
+        wintypes.LPCWSTR, ctypes.c_void_p, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+        wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+    )
 
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     _TOKEN_QUERY = 0x0008
@@ -138,6 +167,20 @@ if os.name == "nt":
                 _kernel32.CloseHandle(token)
         finally:
             _kernel32.CloseHandle(process)
+
+    def _sid_account_name(sid_text: str) -> str:
+        """`DOMAIN\\name` for a SID string."""
+        sid = ctypes.c_void_p()
+        _check(_advapi32.ConvertStringSidToSidW(sid_text, ctypes.byref(sid)))
+        try:
+            name, domain = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            name_len, domain_len = wintypes.DWORD(256), wintypes.DWORD(256)
+            use = wintypes.DWORD()
+            _check(_advapi32.LookupAccountSidW(None, sid, name, ctypes.byref(name_len),
+                                               domain, ctypes.byref(domain_len), ctypes.byref(use)))
+            return f"{domain.value}\\{name.value}" if domain.value else name.value
+        finally:
+            _kernel32.LocalFree(sid)
 
     def _wait_for_pipe() -> bool:
         """Wait until an instance of the pipe can be opened; False if none

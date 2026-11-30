@@ -678,3 +678,19 @@ async def test_a_granted_server_is_never_reported_as_not_granted(config_manager)
     with pytest.raises(McpError):
         await gateway._call_tool_for_agent("agent", "gone", {})
     assert "not granted" not in gateway.event_log.recent()[-1].reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("caller", ["uid:0", "S-1-5-18"])
+async def test_a_server_cannot_be_added_by_root_or_system(config_manager, caller):
+    gateway = make_gateway(config_manager)
+    with pytest.raises(ValueError, match="does not run servers as root or a system account"):
+        await gateway.admin_handlers()["add_server"](caller, {"name": "git", "command": "x"})
+    assert config_manager.get_server("git") is None
+
+
+def test_an_account_name_resolves_and_falls_back(monkeypatch):
+    from steerholm import admin
+    me = admin.own_identity()
+    assert admin.account_name(me) not in ("", me)          # a real name, on every OS
+    assert admin.account_name("uid:999999999") == "uid:999999999"

@@ -12,7 +12,7 @@ import bcrypt
 from pydantic import ValidationError
 from .models import (
     AuditSettings, Config, Server, Agent, AgentPolicy, ToolPermission,
-    ArgumentPolicy, ServerType,
+    ArgumentPolicy, Owner, ServerType,
 )
 from .files import read_text, restrict, write_atomic
 
@@ -307,7 +307,7 @@ class ConfigManager:
 
     # --- Server Management ---
     def add_server(self, name: str, command: str = None, url: str = None,
-                   env: dict = None) -> Server:
+                   env: dict = None, owner: Optional[Owner] = None) -> Server:
         """Add a server. Provide command (stdio) or url (http), not both."""
         validate_entity_name("Server", name)
         if name in self.config.servers:
@@ -326,10 +326,10 @@ class ConfigManager:
 
         if command:
             server = Server(name=name, id=_new_server_id(), command=command,
-                            env=env or {}, server_type=ServerType.stdio)
+                            env=env or {}, server_type=ServerType.stdio, owner=owner)
         else:
             server = Server(name=name, id=_new_server_id(), url=url,
-                            server_type=ServerType.http)
+                            server_type=ServerType.http, owner=owner)
 
         with self._change() as config:
             config.servers[name] = server
@@ -366,16 +366,18 @@ class ConfigManager:
             validate_env_key(key)
             merged[key] = value
 
+        # A change keeps the owner: it is who the server runs as, not who
+        # changed it last.
         if url is not None:                      # -> remote; stdio state goes away
             server = Server(name=name, id=existing.id, url=url,
-                            server_type=ServerType.http)
+                            server_type=ServerType.http, owner=existing.owner)
         elif command is not None:                # -> stdio (or a new command)
             server = Server(name=name, id=existing.id, command=command,
-                            env=merged, server_type=ServerType.stdio)
+                            env=merged, server_type=ServerType.stdio, owner=existing.owner)
         else:                                    # env-only change, transport kept
             server = Server(name=name, id=existing.id, command=existing.command,
                             url=existing.url, env=merged,
-                            server_type=existing.server_type)
+                            server_type=existing.server_type, owner=existing.owner)
 
         with self._change() as config:
             config.servers[name] = server
@@ -468,7 +470,7 @@ class ConfigManager:
         access_key = f"steer_sk_{token}"
         return access_key, bcrypt.hashpw(access_key.encode(), bcrypt.gensalt()).decode()
 
-    def add_agent(self, name: str) -> str:
+    def add_agent(self, name: str, owner: Optional[Owner] = None) -> str:
         """Create an agent and generate its access key.
         Returns the key. Only available at creation time; only a hash is kept."""
         validate_entity_name("Agent", name)
@@ -478,7 +480,7 @@ class ConfigManager:
         with self._change() as config:
             config.agents[name] = Agent(
                 name=name, id=_new_agent_id(), key_prefix=access_key[:15] + "...",
-                key_hash=key_hash,
+                key_hash=key_hash, owner=owner,
             )
         return access_key
 
@@ -494,6 +496,7 @@ class ConfigManager:
             config.agents[name] = Agent(
                 name=name, id=config.agents[name].id,
                 key_prefix=access_key[:15] + "...", key_hash=key_hash,
+                owner=config.agents[name].owner,
             )
         return access_key
 

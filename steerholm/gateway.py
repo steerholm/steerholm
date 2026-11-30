@@ -21,11 +21,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from . import __version__
-from .admin import AdminServer, ChannelInUse, channel_name, refuse_if_taken
+from .admin import (
+    AdminServer, ChannelInUse, account_name, channel_name, is_system_account, refuse_if_taken,
+)
 from .config import ConfigManager
 from .errors import AUTHORIZATION_DENIED_CODE, authorization_denied, server_unavailable
 from .events import DecisionEvent, EventLog, now_iso, read_events, summarize_args
-from .models import AgentPolicy
+from .models import AgentPolicy, Owner
 from .permissions import PermissionEngine, glob_matches
 from .process_manager import SteerholmDaemon
 
@@ -109,6 +111,10 @@ LOG_STATUSES = ("allowed", "denied", "error")
 # ends, and how often an idle stream says it is still there.
 _FOLLOW_BACKLOG = 1000
 _KEEP_ALIVE = 1.0
+
+
+def _owner(identity: str) -> Owner:
+    return Owner(id=identity, name=account_name(identity))
 
 
 def _event_filter(args: dict):
@@ -633,9 +639,14 @@ class SteerholmGateway:
         return plan
 
     async def _admin_add_server(self, caller: str, args: dict) -> dict:
+        if is_system_account(caller):
+            # A server runs as whoever adds it, and nothing runs as these.
+            raise ValueError("A server runs as the account that adds it, and Steerholm "
+                             "does not run servers as root or a system account. Add it "
+                             "as the user it should run as.")
         self.config_manager.add_server(
             args.get("name"), command=args.get("command"), url=args.get("url"),
-            env=args.get("env") or {},
+            env=args.get("env") or {}, owner=_owner(caller),
         )
         return self._apply_server_changes()
 
@@ -674,6 +685,7 @@ class SteerholmGateway:
             {
                 "name": s.name, "id": s.id, "type": s.server_type.value,
                 "command": s.command, "url": s.url, "status": status.get(s.name),
+                "owner": s.owner.name if s.owner else None,
             }
             for s in self.config_manager.list_servers()
         ]
@@ -694,6 +706,7 @@ class SteerholmGateway:
         return {
             "name": server.name, "id": server.id, "type": server.server_type.value,
             "command": server.command, "url": server.url,
+            "owner": server.owner.name if server.owner else None,
             # Names only: the values are often secrets, and never leave the daemon.
             "env_keys": list(server.env or {}),
             "grantees": grantees,
@@ -702,7 +715,8 @@ class SteerholmGateway:
 
     async def _admin_list_agents(self, caller: str, args: dict) -> list:
         return [
-            {"name": name, "key_prefix": agent.key_prefix}
+            {"name": name, "key_prefix": agent.key_prefix,
+             "owner": agent.owner.name if agent.owner else None}
             for name, agent in self.config_manager.config.agents.items()
         ]
 
@@ -731,7 +745,8 @@ class SteerholmGateway:
             }
             for server_id, tools in (policy.permissions.items() if policy else [])
         ]
-        return {"name": agent.name, "id": agent.id, "key_prefix": agent.key_prefix, "access": access}
+        return {"name": agent.name, "id": agent.id, "key_prefix": agent.key_prefix,
+                "owner": agent.owner.name if agent.owner else None, "access": access}
 
     async def _admin_log_config(self, caller: str, args: dict) -> dict:
         from .config import CONFIG_DIR
@@ -746,7 +761,7 @@ class SteerholmGateway:
 
     async def _admin_add_agent(self, caller: str, args: dict) -> dict:
         # The key exists only in this answer; the daemon keeps its hash.
-        return {"key": self.config_manager.add_agent(args.get("name"))}
+        return {"key": self.config_manager.add_agent(args.get("name"), owner=_owner(caller))}
 
     async def _admin_rotate_agent(self, caller: str, args: dict) -> dict:
         return {"key": self.config_manager.rotate_agent_key(args.get("name"))}

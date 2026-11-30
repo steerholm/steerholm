@@ -10,6 +10,12 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ## [Unreleased]
 
+### Added
+
+- Servers and agents record their owner: the account that added them, shown by
+  `holm list` and `holm show`. A server runs as its owner. Existing ones get the
+  account they ran as. `holm add server` run as root is refused.
+
 ### Changed
 
 - Every `holm` command that reads or changes servers, agents, grants or the
