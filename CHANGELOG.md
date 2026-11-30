@@ -43,6 +43,10 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ### Fixed
 
+- When the daemon shuts down it stops its MCP servers as MCP defines, closing
+  their input and ending any that don't exit along with what they started.
+  Before, it killed each server's main process only, which could leave the
+  processes it started running.
 - A call that policy allowed but the server then failed is logged as `error`,
   not `allowed`, so `holm log --status error` finds it.
 - `holm list servers` and `show server` show `starting` for servers the daemon

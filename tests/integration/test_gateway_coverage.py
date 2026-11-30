@@ -176,8 +176,11 @@ async def test_serve_runs_and_cancels_supervisor(config_manager, monkeypatch):
     monkeypatch.setattr(uvicorn, "Server", lambda config: fake_server)
     monkeypatch.setattr(uvicorn, "Config", lambda *a, **k: MagicMock())
 
+    stopped = AsyncMock()
+    monkeypatch.setattr(gateway.daemon, "stop_all_shared", stopped)
     await gateway.serve("127.0.0.1", 0)
     fake_server.serve.assert_awaited_once()
+    stopped.assert_awaited_once()          # the daemon stops the servers it started
 
 
 # ─── __init__, agent-context, tool error paths ─────────────────────

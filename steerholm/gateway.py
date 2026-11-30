@@ -966,3 +966,7 @@ class SteerholmGateway:
                     await task
                 except asyncio.CancelledError:
                     pass
+            # Stop the servers as MCP defines, rather than leave them to the
+            # loop's teardown, which kills each one's main process only and
+            # leaves what it started.
+            await self.daemon.stop_all_shared()
