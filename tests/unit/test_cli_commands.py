@@ -1952,8 +1952,10 @@ def test_add_records_the_caller_as_owner_and_list_shows_it(cli):
     cli.reload()
     assert cli.get_server("git").owner.id == own_identity()
     assert cli.get_agent("coder").owner.name == me
-    assert me in runner.invoke(app, ["list", "servers"]).output
-    assert me in runner.invoke(app, ["list", "agents"]).output
+    # What list returns, not its table: a long DOMAIN\\name wraps in a narrow one.
+    assert m.admin.request("list_servers")[0]["owner"] == me
+    assert m.admin.request("list_agents")[0]["owner"] == me
+    assert runner.invoke(app, ["list", "servers"]).exit_code == 0
     assert f"Owner: {me}" in runner.invoke(app, ["show", "server", "git"]).output
     assert f"Owner: {me}" in runner.invoke(app, ["show", "agent", "coder"]).output
 
