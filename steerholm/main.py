@@ -464,7 +464,8 @@ def show_server(name: str):
     if server["id"]:
         console.print(f"[bold]ID:[/bold] {server['id']}")
     if server["owner"]:
-        console.print(f"[bold]Owner:[/bold] {escape(server['owner'])} [dim](it runs as this account)[/dim]")
+        runs_as = " [dim](it runs as this account)[/dim]" if server["command"] else ""
+        console.print(f"[bold]Owner:[/bold] {escape(server['owner'])}{runs_as}")
     if server["command"]:
         console.print(f"[bold]Command:[/bold] {escape(server['command'])}")
     if server["url"]:

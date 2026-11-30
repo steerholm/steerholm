@@ -1969,3 +1969,11 @@ def test_modify_and_rotate_keep_the_owner(cli):
     cli.rotate_agent_key("coder")
     assert cli.get_server("git").owner == owner
     assert cli.get_agent("coder").owner == owner
+
+
+def test_show_server_says_it_runs_as_the_owner_only_when_it_runs(cli):
+    from steerholm.models import Owner
+    cli.add_server("local", command="echo", owner=Owner(id="uid:1", name="ana"))
+    cli.add_server("remote", url="http://x/mcp", owner=Owner(id="uid:1", name="ana"))
+    assert "runs as this account" in runner.invoke(app, ["show", "server", "local"]).output
+    assert "runs as this account" not in runner.invoke(app, ["show", "server", "remote"]).output

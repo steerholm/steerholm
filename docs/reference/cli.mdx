@@ -37,8 +37,9 @@ Register a new MCP server. Provide `--command` for stdio servers or `--url` for
 HTTP servers (not both); the server type is inferred. Pass config or secrets to a
 stdio server with `--env` (repeatable).
 
-The account that adds a server owns it, and the server runs as that account.
-Add it as the user it should run as: run as root, the command is refused.
+The account that adds a server owns it, and a server with a command runs as that
+account. Add it as the user it should run as: run as root, the command is
+refused.
 
 ```bash
 # Stdio server

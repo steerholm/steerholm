@@ -641,9 +641,9 @@ class SteerholmGateway:
     async def _admin_add_server(self, caller: str, args: dict) -> dict:
         if is_system_account(caller):
             # A server runs as whoever adds it, and nothing runs as these.
-            raise ValueError("A server runs as the account that adds it, and Steerholm "
-                             "does not run servers as root or a system account. Add it "
-                             "as the user it should run as.")
+            raise ValueError("The servers you add run as you, and Steerholm does not run "
+                             "servers as root or a system account. Add it as the user it "
+                             "should run as.")
         self.config_manager.add_server(
             args.get("name"), command=args.get("command"), url=args.get("url"),
             env=args.get("env") or {}, owner=_owner(caller),

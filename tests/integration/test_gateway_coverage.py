@@ -694,3 +694,15 @@ def test_an_account_name_resolves_and_falls_back(monkeypatch):
     me = admin.own_identity()
     assert admin.account_name(me) not in ("", me)          # a real name, on every OS
     assert admin.account_name("uid:999999999") == "uid:999999999"
+
+
+@pytest.mark.asyncio
+async def test_the_owner_is_the_caller_not_what_the_request_says(config_manager):
+    from steerholm.admin import own_identity
+    gateway = make_gateway(config_manager)
+    claim = {"id": "uid:4242", "name": "someone-else"}
+    await gateway.admin_handlers()["add_server"](
+        own_identity(), {"name": "git", "command": "x", "owner": claim})
+    await gateway.admin_handlers()["add_agent"](own_identity(), {"name": "coder", "owner": claim})
+    assert config_manager.get_server("git").owner.id == own_identity()
+    assert config_manager.get_agent("coder").owner.id == own_identity()
