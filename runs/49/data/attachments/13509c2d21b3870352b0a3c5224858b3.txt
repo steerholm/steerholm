@@ -1,0 +1,1 @@
+ERROR    steerholm:process_manager.py:95 Failed to start/connect to x: The server has no command.

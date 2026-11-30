@@ -1,0 +1,1 @@
+ERROR    steerholm:gateway.py:949 Could not open the admin channel at /tmp/holmlb6593ye/admin.sock: AF_UNIX path too long
