@@ -18,6 +18,12 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ### Changed
 
+- A stdio server starts with a defined environment instead of the daemon's
+  whole one: the account variables the MCP SDK passes on (`HOME`, `USER`,
+  `PATH`, ...), read when it starts — from your login shell on Linux and macOS,
+  from your account settings on Windows — and its `--env`. Give it any other
+  variable it needs with `--env`. A server that used another variable from
+  your environment needs it given with `--env`.
 - Every `holm` command that reads or changes servers, agents, grants or the
   audit log goes to the running daemon, over a local channel only your account
   can use, and the daemon applies a change as part of the request. With the

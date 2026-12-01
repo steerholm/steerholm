@@ -39,6 +39,23 @@ holm add server db \
 
 `holm show server` masks env values, so secrets don't print back.
 
+## What a server's environment contains
+
+A stdio server gets your account's basic variables, `PATH` among them, and its
+`--env`. It doesn't get anything else you've exported in your shell. `PATH` is
+read from your login shell (your account settings on Windows) each time the
+server starts, so a command found in your terminal is found for the server too.
+
+Give a server anything else it needs with `--env`. Those most often needed:
+
+| Variable | When |
+|---|---|
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Your network goes through a proxy |
+| `NODE_EXTRA_CA_CERTS` | A Node server must trust a company certificate |
+| `SSL_CERT_FILE` | A Python server must trust a company certificate |
+
+The full list of variables is in the [CLI reference](/reference/cli#a-servers-environment).
+
 ## Confirm it's running
 
 `list servers` shows every server with its transport and live status; `show server`

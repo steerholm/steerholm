@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 import shlex
+import shutil
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional
@@ -10,7 +11,7 @@ import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
-from .childenv import child_env
+from .accountenv import account_env
 from .models import Server, ServerType
 
 logger = logging.getLogger("steerholm")
@@ -91,10 +92,14 @@ class ServerProcess:
                     raise ValueError(
                         f"Invalid empty command for {self.server_config.name}"
                     )
+                # The account's variables as they are now, then the server's own.
+                env = {**await account_env(), **self.server_config.env}
                 params = StdioServerParameters(
-                    command=parts[0],
+                    # Found on that PATH. Windows needs it found here: a bare
+                    # `npx` is `npx.cmd`, and the SDK looks on the daemon's PATH.
+                    command=shutil.which(parts[0], path=env.get("PATH")) or parts[0],
                     args=parts[1:],
-                    env=child_env(self.server_config.env),
+                    env=env,
                 )
                 async with stdio_client(params) as (read, write):
                     await self._serve_session(read, write)

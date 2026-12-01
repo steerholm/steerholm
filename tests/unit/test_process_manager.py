@@ -1,5 +1,7 @@
 """Tests for process_manager command parsing and SteerholmDaemon."""
 
+import os
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -93,7 +95,7 @@ class TestSteerholmDaemon:
 import pytest as _pytest
 from unittest.mock import AsyncMock as _AM, MagicMock as _MM
 
-from steerholm import process_manager as _pm
+from steerholm import accountenv as _accountenv, process_manager as _pm
 from steerholm.models import Server as _Server, ServerType as _ST
 
 
@@ -129,26 +131,42 @@ async def test_serverprocess_start_stdio_success(monkeypatch):
 
 
 @_pytest.mark.asyncio
-async def test_a_stdio_server_gets_the_users_environment_plus_its_own(monkeypatch):
-    # Not the frozen daemon's: its bundled OpenSSL would be loaded by anything
-    # the server runs that uses the system's (git over HTTPS, Python, curl).
-    import sys
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEI12345")
-    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+async def test_a_stdio_server_gets_the_accounts_variables_then_its_own(monkeypatch, tmp_path):
+    # Read from the account at the start, not the daemon's environment; the
+    # command is found on that PATH.
+    tool = tmp_path / ("tool.exe" if os.name == "nt" else "tool")
+    tool.write_text("")
+    tool.chmod(0o755)
+
+    async def fresh():
+        return {"PATH": str(tmp_path), "HOME": "/home/u", "TOKEN": "account"}
+
     captured = {}
 
     def fake_stdio_client(params):
-        captured["env"] = params.env
+        captured["params"] = params
         return _AsyncCM(("r", "w"))
 
+    monkeypatch.setattr(_pm, "account_env", fresh)
     monkeypatch.setattr(_pm, "stdio_client", fake_stdio_client)
     monkeypatch.setattr(_pm, "ClientSession", lambda r, w: _AsyncCM(_session_mock()))
-    proc = _pm.ServerProcess(_Server(name="x", command="echo hi", server_type=_ST.stdio,
-                                     env={"STEERVAL_TOKEN": "t"}))
+    proc = _pm.ServerProcess(_Server(name="x", command="tool --flag", server_type=_ST.stdio,
+                                     env={"TOKEN": "own"}))
     await proc.start()
-    assert "LD_LIBRARY_PATH" not in captured["env"]
-    assert captured["env"]["STEERVAL_TOKEN"] == "t"
+    params = captured["params"]
+    assert params.env == {"PATH": str(tmp_path), "HOME": "/home/u", "TOKEN": "own"}
+    assert Path(params.command).resolve() == tool.resolve() and params.args == ["--flag"]
+
+
+@_pytest.mark.asyncio
+async def test_a_server_whose_environment_cannot_be_read_fails_to_start(monkeypatch):
+    async def broken():
+        raise _accountenv.AccountEnvError("Your login shell (/bin/x) did not finish")
+
+    monkeypatch.setattr(_pm, "account_env", broken)
+    proc = _pm.ServerProcess(_Server(name="x", command="tool", server_type=_ST.stdio))
+    with _pytest.raises(_accountenv.AccountEnvError, match="login shell"):
+        await proc.start()
 
 
 @_pytest.mark.asyncio
