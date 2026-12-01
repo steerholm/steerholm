@@ -84,7 +84,7 @@ def test_csh_and_tcsh_start_interactive_without_the_login_flag(monkeypatch, shel
 
     def run(args, **kwargs):
         calls.append(args)
-        return SimpleNamespace(stdout=accountenv._MARKER + "\nPATH=/x\n", returncode=0)
+        return SimpleNamespace(stdout=(accountenv._MARKER + "\nPATH=/x\n").encode(), returncode=0)
 
     monkeypatch.setattr("pwd.getpwuid", lambda uid: SimpleNamespace(pw_shell=shell))
     monkeypatch.setattr(accountenv.subprocess, "run", run)
@@ -98,3 +98,20 @@ async def test_names_are_matched_exactly(tmp_path, monkeypatch):
     # On Linux and macOS `path` is not `PATH`.
     _shell(tmp_path, monkeypatch, "export path=/not-it")
     assert "path" not in await accountenv.account_env()
+
+
+@posix_only
+@pytest.mark.asyncio
+async def test_a_startup_file_can_tell_it_is_being_read(tmp_path, monkeypatch):
+    # The guard the docs give for lines like `exec tmux`.
+    _shell(tmp_path, monkeypatch,
+           '[ -z "$STEERHOLM_RESOLVING_ENVIRONMENT" ] && exec false\n'
+           "export PATH=/guarded")
+    assert (await accountenv.account_env())["PATH"] == "/guarded"
+
+
+@posix_only
+@pytest.mark.asyncio
+async def test_a_path_keeps_its_bytes(tmp_path, monkeypatch):
+    _shell(tmp_path, monkeypatch, "export PATH=$(printf '/home/jos\\303\\251/bin')")
+    assert (await accountenv.account_env())["PATH"] == "/home/josé/bin"

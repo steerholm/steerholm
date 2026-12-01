@@ -62,8 +62,10 @@ def _from_login_shell() -> Dict[str, str]:
     try:
         result = subprocess.run(
             [shell, *flags, "-c", f"echo {_MARKER}; /usr/bin/env"],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            errors="replace", timeout=SHELL_TIMEOUT, env=child_env(),
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=SHELL_TIMEOUT,
+            # Set while it reads, so a startup file can skip what must not run
+            # here — `exec tmux` would replace the shell before it reports.
+            env=child_env({"STEERHOLM_RESOLVING_ENVIRONMENT": "1"}),
         )
     except subprocess.TimeoutExpired:
         raise AccountEnvError(
@@ -72,7 +74,9 @@ def _from_login_shell() -> Dict[str, str]:
             f"what your shell's startup files wait for.") from None
     except OSError as e:
         raise AccountEnvError(f"Could not run your login shell ({shell}): {e}") from None
-    _, found, listing = result.stdout.partition(_MARKER + "\n")
+    # Decoded as Python decodes its own environment, so a path's bytes survive
+    # whatever the locale.
+    _, found, listing = os.fsdecode(result.stdout).partition(_MARKER + "\n")
     if not found:
         raise AccountEnvError(
             f"Your login shell ({shell}) exited with code {result.returncode} before "

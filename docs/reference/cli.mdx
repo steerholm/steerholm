@@ -89,7 +89,9 @@ change applies at its next start:
   so what your shell's startup files set (`~/.bashrc`, `~/.zshrc`: nvm, Homebrew,
   `~/.local/bin`) applies. If the shell takes more than 10 seconds to start, or
   exits before it's ready, the server fails to start and `holm show server`
-  gives the reason.
+  gives the reason. While Steerholm reads it, `STEERHOLM_RESOLVING_ENVIRONMENT`
+  is set, so a line that mustn't run there, such as starting tmux, can be
+  skipped: `[ -z "$STEERHOLM_RESOLVING_ENVIRONMENT" ] && exec tmux`.
 - **Windows:** from your account's environment variables, as a new sign-in
   would have them.
 
