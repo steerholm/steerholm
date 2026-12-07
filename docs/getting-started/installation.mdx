@@ -25,6 +25,13 @@ irm https://steerholm.ai/install.ps1 | iex
 
 This installs the `holm` CLI and starts the daemon's HTTP MCP endpoint at `http://127.0.0.1:4767/mcp`.
 
+<Note>
+  macOS is less tested than Linux and Windows. Our automated tests run on macOS,
+  but we don't test on a range of Macs or setups, such as Macs joined to a
+  company directory, so you may run into problems we haven't seen. Please
+  [report them](https://github.com/steerholm/steerholm/issues).
+</Note>
+
 ## What the install script does
 
 1. Downloads the latest release binaries for your platform

@@ -1,5 +1,6 @@
 import typer
 import asyncio
+import os
 from pathlib import Path
 from typing import List, NoReturn, Optional
 from rich.console import Console
@@ -44,6 +45,7 @@ def _root(
     # Exempt: the commands that read no stored data — `update`, `version`, and
     # `stop` and `status`, which is how you diagnose a daemon that will not come
     # up — and `serve`, the daemon, which upgrades the data before it checks it.
+    # `spawner` reads no stored data at all.
     #
     # `start` is let through only when the data is behind, because the daemon it
     # starts upgrades it. Against data it cannot fix (newer than this build, or
@@ -51,7 +53,7 @@ def _root(
     # soon as a Type=simple unit forks, so it would report "Daemon started."
     # while the daemon was already exiting.
     command = ctx.invoked_subcommand
-    if command not in ("update", "version", "stop", "status", "serve") \
+    if command not in ("update", "version", "stop", "status", "serve", "spawner") \
             and not (command == "start" and _state_is_behind()):
         try:
             config_manager.verify_schema()
@@ -59,7 +61,7 @@ def _root(
         except UnusableStateError as e:
             err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
             raise typer.Exit(code=1)
-    if ctx.invoked_subcommand in (None, "update", "version", "serve"):
+    if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner"):
         return
     ctx.call_on_close(_maybe_notify_update)
 
@@ -505,6 +507,30 @@ def serve(
         # told not to restart on, so this reports once instead of looping.
         err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=EX_CONFIG)
+
+
+@app.command("spawner", hidden=True)
+def spawner(
+    daemon_account: str = typer.Option(..., help="The account the daemon runs as (name or uid)"),
+):
+    """Start MCP servers as their owners for the daemon. Run as root by the
+    system install's service (Linux and macOS); not for people to run."""
+    import logging
+    import sys
+    import anyio
+    from .spawner import DEFAULT_SOCKET, run_spawner
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    if os.name == "nt":
+        err_console.print("[bold red]Error:[/bold red] The spawner runs on Linux and macOS.")
+        raise typer.Exit(code=2)
+    import pwd
+    try:
+        uid = (pwd.getpwuid(int(daemon_account)) if daemon_account.isdigit()
+               else pwd.getpwnam(daemon_account)).pw_uid
+    except KeyError:
+        err_console.print(f"[bold red]Error:[/bold red] No account '{escape(daemon_account)}'.")
+        raise typer.Exit(code=2)
+    anyio.run(run_spawner, DEFAULT_SOCKET, uid)
 
 
 # Windows runs the daemon as a per-user logon Scheduled Task (the mirror of the

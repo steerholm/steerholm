@@ -1977,3 +1977,27 @@ def test_show_server_says_it_runs_as_the_owner_only_when_it_runs(cli):
     cli.add_server("remote", url="http://x/mcp", owner=Owner(id="uid:1", name="ana"))
     assert "runs as this account" in runner.invoke(app, ["show", "server", "local"]).output
     assert "runs as this account" not in runner.invoke(app, ["show", "server", "remote"]).output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Unix spawner")
+def test_the_spawner_command_serves_the_daemons_account(monkeypatch):
+    import os
+    import pwd
+    import anyio
+    from steerholm.spawner import DEFAULT_SOCKET
+    started = []
+    monkeypatch.setattr(anyio, "run", lambda fn, *args: started.append(args))
+    me = pwd.getpwuid(os.getuid())
+    # Hidden, and it touches no stored data: it runs whatever state ~/.steerholm is in.
+    assert "spawner" not in runner.invoke(app, ["--help"]).output
+    for account in (me.pw_name, str(me.pw_uid)):
+        result = runner.invoke(app, ["spawner", "--daemon-account", account])
+        assert result.exit_code == 0, result.output
+    assert started == [(DEFAULT_SOCKET, me.pw_uid)] * 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Unix spawner")
+def test_the_spawner_refuses_an_unknown_daemon_account():
+    result = runner.invoke(app, ["spawner", "--daemon-account", "steerholm-no-such-user"])
+    assert result.exit_code == 2
+    assert "No account" in result.output

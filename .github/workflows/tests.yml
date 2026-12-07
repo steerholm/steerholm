@@ -64,6 +64,51 @@ jobs:
           path: allure-results
           if-no-files-found: ignore
 
+  # The spawner starting servers as another account: needs root and a second
+  # account, which the runners allow (passwordless sudo).
+  spawner-root:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, osname: Linux }
+          - { os: macos-latest,  osname: macOS }
+    runs-on: ${{ matrix.os }}
+    env:
+      ALLURE_OS: ${{ matrix.osname }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Create a throwaway owner
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            sudo dscl . -create /Users/steerholmowner
+            sudo dscl . -create /Users/steerholmowner UserShell /bin/bash
+            sudo dscl . -create /Users/steerholmowner UniqueID 601
+            sudo dscl . -create /Users/steerholmowner PrimaryGroupID 20
+            sudo dscl . -create /Users/steerholmowner NFSHomeDirectory /Users/steerholmowner
+            sudo mkdir -p /Users/steerholmowner
+            sudo chown 601:20 /Users/steerholmowner
+            sudo dscacheutil -flushcache     # so the new account resolves at once
+          else
+            sudo useradd -m -s /bin/bash steerholmowner
+          fi
+      - name: Spawner as root
+        run: |
+          sudo env STEERHOLM_TEST_OWNER=steerholmowner ALLURE_OS="$ALLURE_OS" \
+            "$(command -v python)" -m pytest tests/root --alluredir=allure-results -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: allure-results-spawner-${{ matrix.osname }}
+          path: allure-results
+          if-no-files-found: ignore
+
   # npx-backed protocol e2e (Linux only — OS-agnostic, npx is flaky on Win/mac).
   e2e-protocol:
     timeout-minutes: 15
@@ -148,7 +193,7 @@ jobs:
   # Dispatch-only: PRs run the suite as validation but do not publish.
   report:
     if: github.event_name == 'workflow_dispatch'
-    needs: [tests, e2e-protocol, e2e-installed]
+    needs: [tests, spawner-root, e2e-protocol, e2e-installed]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

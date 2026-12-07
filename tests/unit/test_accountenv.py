@@ -115,3 +115,14 @@ async def test_a_startup_file_can_tell_it_is_being_read(tmp_path, monkeypatch):
 async def test_a_path_keeps_its_bytes(tmp_path, monkeypatch):
     _shell(tmp_path, monkeypatch, "export PATH=$(printf '/home/jos\\303\\251/bin')")
     assert (await accountenv.account_env())["PATH"] == "/home/josé/bin"
+
+
+@posix_only
+def test_macos_gets_at_most_16_groups_with_the_accounts_own_among_them(monkeypatch):
+    account = SimpleNamespace(pw_uid=1001, pw_gid=20, pw_name="u", pw_dir="/Users/u")
+    monkeypatch.setattr(accountenv.os, "getgrouplist", lambda name, gid: list(range(100, 130)) + [20])
+    monkeypatch.setattr(accountenv.sys, "platform", "darwin")
+    groups = accountenv.run_as(account)["extra_groups"]
+    assert len(groups) == 16 and groups[0] == 20
+    monkeypatch.setattr(accountenv.sys, "platform", "linux")
+    assert len(accountenv.run_as(account)["extra_groups"]) == 31
