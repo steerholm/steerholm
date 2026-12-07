@@ -1,0 +1,5 @@
+WARNING  steerholm.spawner:spawner.py:126 Refused to start a server: 1 validation error for StartRequest
+owner
+  Input should be a valid integer [type=int_type, input_value=True, input_type=bool]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_type
+WARNING  steerholm.spawner:spawner.py:126 Refused to start a server: The spawner never starts a server as root.

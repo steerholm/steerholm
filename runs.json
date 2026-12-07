@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 55,
+    "run_id": "47836720797",
+    "date": "2026-12-07T14:27:05Z",
+    "ref": "stage2/spawner-unix",
+    "commit": "b336ad82ee35a98a1e675c0a77312c8036eaced9",
+    "trigger": "workflow_dispatch",
+    "passed": 2405,
+    "failed": 0,
+    "skipped": 69
+  },
+  {
     "run_number": 54,
     "run_id": "46751259983",
     "date": "2026-12-01T21:55:10Z",

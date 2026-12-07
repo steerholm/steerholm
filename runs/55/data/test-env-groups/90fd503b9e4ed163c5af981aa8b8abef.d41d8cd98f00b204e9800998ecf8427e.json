@@ -1,0 +1,1 @@
+{"id":"90fd503b9e4ed163c5af981aa8b8abef.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.integration.test_stdio_servers#test_a_server_that_does_not_exit_when_asked_is_ended_with_what_it_started","name":"test_a_server_that_does_not_exit_when_asked_is_ended_with_what_it_started","status":"passed","testResultsByEnv":{"default":"6ba12f39408796b1d66907946ecc5768"}}

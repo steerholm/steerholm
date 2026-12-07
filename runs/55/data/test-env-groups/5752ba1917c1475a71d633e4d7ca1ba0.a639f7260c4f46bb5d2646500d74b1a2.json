@@ -1,0 +1,1 @@
+{"id":"5752ba1917c1475a71d633e4d7ca1ba0.a639f7260c4f46bb5d2646500d74b1a2","fullName":"tests.integration.test_gateway_coverage#test_a_server_cannot_be_added_by_root_or_system","name":"test_a_server_cannot_be_added_by_root_or_system[S-1-5-18]","status":"passed","testResultsByEnv":{"default":"e992ed44993bc5a4773ed16b9aa6fd21"}}
