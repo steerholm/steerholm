@@ -1,0 +1,1 @@
+ERROR    steerholm:gateway.py:963 Could not open the admin channel at /tmp/holmleq9v1n4/admin.sock: AF_UNIX path too long

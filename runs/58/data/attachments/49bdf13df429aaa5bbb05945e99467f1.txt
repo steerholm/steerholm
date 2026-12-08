@@ -1,0 +1,3 @@
+WARNING  steerholm.spawner:spawner_win.py:161 Refused to start a server: The spawner never starts a server as SYSTEM or a service account.
+WARNING  steerholm.spawner:spawner_win.py:161 Refused to start a server: Steerholm cannot run servers as a Microsoft Entra ID account: Windows can start a process as one only while it is signed in.
+WARNING  steerholm.spawner:spawner_win.py:161 Refused to start a server: There is no account S-1-5-21-1-2-3-99999.
