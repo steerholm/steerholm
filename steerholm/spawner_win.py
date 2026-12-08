@@ -52,15 +52,15 @@ from pydantic import BaseModel, Field
 from .admin import _pipe_peer_sid, is_system_account, own_identity
 from .spawner import REQUEST_TIMEOUT, STOP_GRACE, SpawnerError, _LINE_LIMIT, owner_refusal
 from .winlogon import enable_privileges, s4u_token
+from .winpipe import (PipeServer, connect as _connect, create as _create, message as _message,
+                      open_pipe as _open, wait_until_closed as _wait_until_closed)
+from . import winpipe
 
 logger = logging.getLogger("steerholm.spawner")
 
 DEFAULT_PIPE = r"\\.\pipe\steerholm-spawner"
 _SERVER_PIPE = r"\\.\pipe\steerholm-server-"
 _SYSTEM = "S-1-5-18"
-_FIRST_PIPE_INSTANCE = 0x00080000
-_REJECT_REMOTE_CLIENTS = 0x00000008
-_PIPE_BUFFER = 65536
 _STD_ERROR_HANDLE = -12
 # Only one start at a time makes its pipe end inheritable, so no other start's
 # handle leaks into a server.
@@ -122,84 +122,37 @@ class WindowsSpawner:
 
     def __init__(self, daemon_sid: str, pipe: str = DEFAULT_PIPE):
         self.daemon_sid, self.pipe = daemon_sid, pipe
-        self._closing = threading.Event()
         self._security = _pipe_security(daemon_sid)
-        self._first = True
         enable_privileges(win32con.SE_TCB_NAME, win32con.SE_ASSIGNPRIMARYTOKEN_NAME,
                           win32con.SE_INCREASE_QUOTA_NAME, win32con.SE_BACKUP_NAME,
                           win32con.SE_RESTORE_NAME)
-        self._listening = self._instance()   # created now: the name is ours from here
-        self._thread = threading.Thread(target=self._accept, daemon=True)
+        self._server = PipeServer(pipe, self._security, self._serve_one)
 
     def start(self) -> "WindowsSpawner":
         logger.info("Spawner listening on %s for %s", self.pipe, self.daemon_sid)
-        self._thread.start()
+        self._server.start()
         return self
 
     def close(self) -> None:
-        self._closing.set()
-        try:                        # wake the accept loop
-            win32file.CloseHandle(_open(self.pipe))
-        except pywintypes.error:
-            pass
-        self._thread.join(5)
-
-    def _instance(self):
-        flags = win32pipe.PIPE_ACCESS_DUPLEX | (_FIRST_PIPE_INSTANCE if self._first else 0)
-        self._first = False
-        return win32pipe.CreateNamedPipe(
-            self.pipe, flags,
-            win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
-            | _REJECT_REMOTE_CLIENTS,
-            win32pipe.PIPE_UNLIMITED_INSTANCES, _PIPE_BUFFER, _PIPE_BUFFER, 0, self._security)
-
-    def _accept(self) -> None:
-        while not self._closing.is_set():
-            handle, self._listening = self._listening, None
-            try:
-                _connect(handle)
-            except pywintypes.error:
-                handle.Close()
-                handle = None
-            if self._closing.is_set():
-                if handle:
-                    handle.Close()
-                return
-            while self._listening is None and not self._closing.is_set():
-                try:
-                    self._listening = self._instance()
-                except pywintypes.error as e:
-                    logger.error("Could not listen on %s: %s", self.pipe, _message(e))
-                    self._closing.wait(1)
-            if handle:
-                threading.Thread(target=self._connection, args=(handle,), daemon=True).start()
-
-    def _connection(self, control) -> None:
-        # One server's connection failing must not end the spawner's others.
-        try:
-            self._serve_one(control)
-        except Exception:
-            logger.exception("A spawner connection failed")
-        finally:
-            control.Close()
+        self._server.close()
 
     def _serve_one(self, control) -> None:
-        peer = _pipe_peer_sid(int(control), server=False)
+        try:
+            line = winpipe.read_line(control, _LINE_LIMIT, timeout=REQUEST_TIMEOUT)
+        except (ValueError, pywintypes.error):
+            return                  # connected and never asked
+        peer, _ = winpipe.client_identity(control)
         if peer != self.daemon_sid:
             logger.warning("Refused a connection from %s", peer)
             return
         logon = None
         pipes = []                  # (name, handle): the server's stdin, then its stdout
         try:
-            request = StartRequest.model_validate_json(_read_line(control))
+            request = StartRequest.model_validate_json(line)
             logon = Logon(*check_owner(request.owner, self.daemon_sid))
             for _ in range(2):
                 name = _SERVER_PIPE + secrets.token_hex(16)
-                pipes.append((name, win32pipe.CreateNamedPipe(
-                    name, win32pipe.PIPE_ACCESS_DUPLEX | _FIRST_PIPE_INSTANCE,
-                    win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
-                    | _REJECT_REMOTE_CLIENTS,
-                    1, _PIPE_BUFFER, _PIPE_BUFFER, 0, self._security)))
+                pipes.append((name, _create(name, self._security, first=True, instances=1)))
         except (ValueError, OSError, pywintypes.error) as e:
             for _, handle in pipes:
                 handle.Close()
@@ -308,83 +261,16 @@ def _stderr():
 def _pipe_security(daemon_sid: str):
     """The spawner's own account may do anything with its pipes; the daemon's
     may read and write; no one else may open them at all."""
-    acl = win32security.ACL()
-    acl.AddAccessAllowedAce(win32security.ACL_REVISION, win32con.GENERIC_ALL,
-                            win32security.ConvertStringSidToSid(own_identity()))
-    acl.AddAccessAllowedAce(win32security.ACL_REVISION,
-                            win32con.GENERIC_READ | win32con.GENERIC_WRITE,
-                            win32security.ConvertStringSidToSid(daemon_sid))
-    descriptor = win32security.SECURITY_DESCRIPTOR()
-    descriptor.SetSecurityDescriptorDacl(1, acl, 0)
-    attributes = win32security.SECURITY_ATTRIBUTES()
-    attributes.SECURITY_DESCRIPTOR = descriptor
-    # pywin32 makes handles inheritable by default; a server would then be
-    # handed every other server's pipe, other owners' included.
-    attributes.bInheritHandle = 0
-    return attributes
-
-
-def _connect(pipe, name: Optional[str] = None, timeout: Optional[float] = None) -> None:
-    """Wait for a client on `pipe`. With a timeout, give up after it
-    (ValueError): opening the pipe ourselves ends ConnectNamedPipe's wait."""
-    abandoned = threading.Event()
-
-    def give_up():
-        abandoned.set()
-        try:
-            win32file.CloseHandle(_open(name))
-        except pywintypes.error:
-            pass
-
-    timer = threading.Timer(timeout, give_up) if timeout is not None else None
-    if timer:
-        timer.start()
-    try:
-        win32pipe.ConnectNamedPipe(pipe, None)
-    except pywintypes.error as e:
-        if e.winerror != 535:    # ERROR_PIPE_CONNECTED: the client was quicker
-            raise
-    finally:
-        if timer:
-            timer.cancel()
-    if abandoned.is_set():
-        raise ValueError("The daemon did not open the server's pipe in time.")
-
-
-def _open(name: str):
-    return win32file.CreateFile(name, win32file.GENERIC_READ | win32file.GENERIC_WRITE, 0, None,
-                                win32file.OPEN_EXISTING, 0, None)
+    return winpipe.security(own_identity(), [(own_identity(), win32con.GENERIC_ALL),
+                                             (daemon_sid, winpipe.READ_WRITE)])
 
 
 def _read_line(pipe) -> bytes:
-    raw = b""
-    while not raw.endswith(b"\n"):
-        _, data = win32file.ReadFile(pipe, _PIPE_BUFFER)
-        if not data:
-            raise ValueError("The request ended early.")
-        raw += data
-        if len(raw) > _LINE_LIMIT:
-            raise ValueError("The request is too long.")
-    return raw
+    return winpipe.read_line(pipe, _LINE_LIMIT)
 
 
 def _write_line(pipe, message: dict) -> None:
-    win32file.WriteFile(pipe, (json.dumps(message) + "\n").encode())
-
-
-def _wait_until_closed(control) -> None:
-    """Return when the daemon closes the connection, or is gone."""
-    try:
-        while True:
-            win32file.ReadFile(control, _PIPE_BUFFER)
-    except pywintypes.error:
-        pass
-
-
-def _message(error: BaseException) -> str:
-    if isinstance(error, pywintypes.error):
-        return f"{error.funcname}: {error.strerror}"
-    return str(error) or type(error).__name__
+    winpipe.write(pipe, (json.dumps(message) + "\n").encode())
 
 
 # ── the daemon's side ───────────────────────────────────────────────
@@ -443,7 +329,7 @@ def _ask(pipe: str, owner_sid: str, command: List[str], env: Dict[str, str]):
     try:
         # Only SYSTEM — or, in tests, this account — may stand behind the
         # name: someone else could have taken it while the spawner was down.
-        if _pipe_peer_sid(int(control), server=True) not in (_SYSTEM, own_identity()):
+        if winpipe.owner(control) not in (_SYSTEM, own_identity()):
             raise SpawnerError(f"Something other than the spawner is serving {pipe}.")
         _write_line(control, {"owner": owner_sid, "command": command, "env": env})
     except BaseException as e:

@@ -19,7 +19,7 @@ import os
 import socket
 import struct
 import sys
-from typing import Any, Awaitable, Callable, Dict
+from typing import Any, Awaitable, Callable, Dict, Optional, Set
 
 from . import config as _config
 from .files import restrict
@@ -47,6 +47,16 @@ class AdminError(Exception):
 
 class ChannelInUse(Exception):
     """Another daemon already serves the admin channel."""
+
+
+# Who may use the daemon besides its own account: members of this group, and
+# root / Administrators (as with Docker). Created by the system install.
+GROUP = "steerholm"            # on Windows too: group names there ignore case
+_ADMINISTRATORS = "S-1-5-32-544"
+_LOCAL_SERVICE = "S-1-5-19"
+_SYSTEM = "S-1-5-18"
+NOT_ALLOWED = (f"Only members of the {GROUP} group can use Steerholm on this machine. "
+               f"Ask an administrator to add you.")
 
 
 def socket_path():
@@ -91,6 +101,37 @@ def account_name(identity: str) -> str:
     return identity
 
 
+def may_administer(caller: str, own: str, signed_in_groups: Optional[Set[str]] = None) -> bool:
+    """Whether `caller` may use the daemon running as `own`: its own account,
+    root / Administrators, or a member of GROUP.
+
+    Two checks, as with Docker: the OS lets only the group's members reach the
+    channel at all (the socket's group, the pipe's access list), judged by the
+    groups of their sign-in, so someone just added signs out and back in once.
+    This one reads the account database, so someone removed loses access at
+    once, even while their sign-in still lists the group.
+
+    On Windows the database lookup of a domain account's groups needs a domain
+    controller; away from one it falls back to `signed_in_groups`, the SIDs
+    of the groups in the caller's sign-in, which the pipe's access check has
+    trusted already."""
+    if caller in (own, "uid:0", _SYSTEM):
+        return True
+    if os.name == "nt":
+        try:
+            return bool(_local_groups(caller) & {GROUP.lower(), _account_of(_ADMINISTRATORS)})
+        except Exception:
+            return bool(signed_in_groups and signed_in_groups & {_group_sid(), _ADMINISTRATORS})
+    try:
+        uid = int(caller[4:])
+        import grp
+        import pwd
+        account = pwd.getpwuid(uid)
+        return grp.getgrnam(GROUP).gr_gid in os.getgrouplist(account.pw_name, account.pw_gid)
+    except Exception:
+        return False                 # no such account, or no such group (yet)
+
+
 def _peer_uid(sock: socket.socket) -> int:
     if hasattr(socket, "SO_PEERCRED"):                     # Linux
         creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
@@ -107,6 +148,9 @@ if os.name == "nt":
     import ctypes
     import msvcrt
     from ctypes import wintypes
+
+    import pywintypes
+    import win32con
 
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -182,6 +226,16 @@ if os.name == "nt":
         finally:
             _kernel32.LocalFree(sid)
 
+    def _local_groups(sid: str) -> set:
+        """Lower-case names of the local groups `sid` is in, directly or through
+        a domain group."""
+        import win32net
+        return {g.lower() for g in win32net.NetUserGetLocalGroups(None, _sid_account_name(sid), 1)}
+
+    def _account_of(sid: str) -> str:
+        """A well-known account's name on this machine (names are localised)."""
+        return _sid_account_name(sid).split("\\")[-1].lower()
+
     def _wait_for_pipe() -> bool:
         """Wait until an instance of the pipe can be opened; False if none
         becomes free in time, or the pipe is gone."""
@@ -195,11 +249,31 @@ if os.name == "nt":
         return _process_sid(pid.value)
 
 
+def _group_sid():
+    """GROUP's SID on this machine, or None before the system install made it."""
+    try:
+        import win32security
+        sid, _, _ = win32security.LookupAccountName(None, GROUP)
+        return win32security.ConvertSidToStringSid(sid)
+    except Exception:
+        return None
+
+
+def _open_to_group(path) -> None:
+    """The socket: read-write for the daemon's account and GROUP (0660) once
+    the system install has made the group; this account only (0600) before."""
+    try:
+        import grp
+        os.chown(path, -1, grp.getgrnam(GROUP).gr_gid)
+    except (KeyError, PermissionError):
+        restrict(path, 0o600)
+        return
+    restrict(path, 0o660)
+
+
 def peer_identity(writer: asyncio.StreamWriter) -> str:
-    """The account of the process on the other end of an accepted connection."""
-    if os.name == "nt":
-        pipe = writer.get_extra_info("pipe")
-        return _pipe_peer_sid(pipe.handle, server=False)
+    """The account on the other end of an accepted socket connection (the
+    Windows pipe identifies its client in AdminServer._pipe_connection)."""
     return f"uid:{_peer_uid(writer.get_extra_info('socket'))}"
 
 
@@ -214,29 +288,35 @@ class AdminServer:
         self._handlers = handlers
         self._own = own_identity()
         self._servers = []
+        self._pipe = None
 
     async def start(self) -> None:
         """Open the channel. Raises ChannelInUse when another daemon serves it:
         a second daemon on another port must not take the CLI's channel over."""
         refuse_if_taken()
         if os.name == "nt":
+            from . import winpipe
             loop = asyncio.get_running_loop()
-
-            def protocol():
-                reader = asyncio.StreamReader(limit=_LINE_LIMIT)
-                return asyncio.StreamReaderProtocol(reader, self._connection)
-
-            self._servers = await loop.start_serving_pipe(protocol, PIPE_NAME)
+            grants = [(self._own, win32con.GENERIC_ALL), (_ADMINISTRATORS, winpipe.READ_WRITE)]
+            group = _group_sid()
+            if group:
+                grants.append((group, winpipe.READ_WRITE))
+            self._pipe = winpipe.PipeServer(
+                PIPE_NAME, winpipe.security(self._own, grants),
+                lambda handle: self._pipe_connection(handle, loop)).start()
             return
         path = socket_path()
         # Nothing answers on it, so a socket file left here is a stopped
         # daemon's, and binding needs it gone.
         path.unlink(missing_ok=True)
         server = await asyncio.start_unix_server(self._connection, path=str(path), limit=_LINE_LIMIT)
-        restrict(path, 0o600)
+        _open_to_group(path)
         self._servers = [server]
 
     async def close(self) -> None:
+        if self._pipe is not None:
+            await asyncio.to_thread(self._pipe.close)
+            self._pipe = None
         for server in self._servers:
             server.close()
         if os.name != "nt":
@@ -267,13 +347,37 @@ class AdminServer:
         finally:
             writer.close()
 
+    def _pipe_connection(self, handle, loop) -> None:
+        """One connection on the Windows pipe, on its own thread: the request
+        is answered on the event loop, the answers written here."""
+        from . import winpipe
+        try:
+            line = winpipe.read_line(handle, _LINE_LIMIT, timeout=IDLE_TIMEOUT)
+        except (ValueError, pywintypes.error):
+            return       # connected and never asked; don't hold the connection
+        caller, groups = winpipe.client_identity(handle)
+        answers = self.answers(caller, line, groups)
+        try:
+            while True:
+                try:
+                    answer = asyncio.run_coroutine_threadsafe(_awaited(answers.__anext__()),
+                                                              loop).result()
+                except StopAsyncIteration:
+                    return
+                winpipe.write(handle, answer)
+        except pywintypes.error:
+            pass             # the CLI hung up, e.g. Ctrl-C on `holm log --follow`
+        finally:
+            # End the request's stream now, as aclosing does for the socket.
+            asyncio.run_coroutine_threadsafe(_awaited(answers.aclose()), loop).result()
+
     async def answer(self, caller: str, line: bytes) -> bytes:
         """The encoded answer to one request line from `caller`."""
         return _encode(await self._single(caller, line))
 
-    async def answers(self, caller: str, line: bytes):
+    async def answers(self, caller: str, line: bytes, signed_in_groups=None):
         """Every encoded answer to one request line: one, or a stream."""
-        op, handler, args, refusal = self._resolve(caller, line)
+        op, handler, args, refusal = self._resolve(caller, line, signed_in_groups)
         if refusal is not None:
             yield _encode(refusal)
             return
@@ -296,11 +400,11 @@ class AdminServer:
             return refusal
         return await self._call(op, handler, caller, args)
 
-    def _resolve(self, caller: str, line: bytes):
+    def _resolve(self, caller: str, line: bytes, signed_in_groups=None):
         """(op, handler, args, None) for a request, or a refusal in last place."""
-        if caller != self._own:
+        if not may_administer(caller, self._own, signed_in_groups):
             logger.warning("Refused an admin request from %s.", caller)
-            return None, None, None, {"ok": False, "error": "This daemon belongs to another account."}
+            return None, None, None, {"ok": False, "error": NOT_ALLOWED}
         try:
             request = json.loads(line)
             op, args = request["op"], request.get("args") or {}
@@ -324,6 +428,11 @@ class AdminServer:
         except Exception as e:
             logger.exception("Admin request '%s' failed", op)
             return {"ok": False, "error": f"The daemon could not complete the request: {e}"}
+
+
+async def _awaited(awaitable):
+    """`awaitable` as a coroutine, which run_coroutine_threadsafe requires."""
+    return await awaitable
 
 
 def _encode(answer: dict) -> bytes:
@@ -428,10 +537,12 @@ def _open_channel():
     if os.name == "nt":
         with _open_pipe() as pipe:
             handle = msvcrt.get_osfhandle(pipe.fileno())
-            # Any account can create a pipe by this name; only talk to one run
-            # by this account, the way the daemon only answers this account.
-            if _pipe_peer_sid(handle, server=True) != own_identity():
-                raise AdminError(f"{PIPE_NAME} is not served by this account's daemon.")
+            # Any account can create a pipe by this name; only talk to a daemon
+            # run by this account, or the system install's (LocalService). The
+            # pipe's owner says which, with no access to its process needed.
+            from . import winpipe
+            if winpipe.owner(handle) not in (own_identity(), _LOCAL_SERVICE):
+                raise AdminError(f"{PIPE_NAME} is not served by Steerholm's daemon.")
             mode = wintypes.DWORD(_PIPE_READMODE_BYTE)
             _check(_kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None))
             # No timeout on a pipe read, unlike the socket: a blocking read
@@ -444,6 +555,8 @@ def _open_channel():
             sock.connect(str(socket_path()))
         except (FileNotFoundError, ConnectionRefusedError):
             raise DaemonNotRunning()
+        except PermissionError:
+            raise AdminError(NOT_ALLOWED) from None
         yield (lambda: sock.recv(65536)), sock.sendall
 
 
@@ -456,6 +569,8 @@ def _open_pipe():
             return open(PIPE_NAME, "r+b", buffering=0)
         except FileNotFoundError:
             raise DaemonNotRunning()
+        except PermissionError:
+            raise AdminError(NOT_ALLOWED) from None
         except OSError:
             if attempt == _PIPE_ATTEMPTS - 1 or not _wait_for_pipe():
                 raise

@@ -54,18 +54,54 @@ async def test_a_handler_failure_is_reported_not_raised():
 
 
 @pytest.mark.asyncio
-async def test_another_account_is_refused():
+async def test_another_account_is_refused(monkeypatch):
     async def whoami(caller, args):
         return caller
 
+    # Not in the group, nor an administrator (CI's Windows account is one).
+    monkeypatch.setattr(admin, "_local_groups", lambda sid: set(), raising=False)
     server = admin.AdminServer({"whoami": whoami})
-    server._own = "uid:-1" if os.name != "nt" else "S-1-5-21-0-0-0-1"   # someone else's daemon
     await server.start()
+    # Someone else's daemon. Set after start: on Windows the pipe is created
+    # owned by the daemon's account, which must be the creator's own.
+    server._own = "uid:-1" if os.name != "nt" else "S-1-5-21-0-0-0-1"
     try:
-        with pytest.raises(admin.AdminError, match="another account"):
+        with pytest.raises(admin.AdminError, match="members of the .* group"):
             await asyncio.to_thread(lambda: admin.request("whoami"))
     finally:
         await server.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uid and group database")
+def test_who_may_use_the_daemon(monkeypatch):
+    from types import SimpleNamespace
+    me = os.getuid()
+    own = f"uid:{me}"
+    assert admin.may_administer(own, own)                        # its own account
+    assert admin.may_administer("uid:0", own)                    # root
+    assert not admin.may_administer("uid:999999", own)           # no such account
+    monkeypatch.setattr("grp.getgrnam", lambda name: (_ for _ in ()).throw(KeyError(name)))
+    assert not admin.may_administer(own, "uid:1")               # no group yet
+    monkeypatch.setattr("grp.getgrnam", lambda name: SimpleNamespace(gr_gid=4242))
+    monkeypatch.setattr(admin.os, "getgrouplist", lambda name, gid: [gid, 4242])
+    assert admin.may_administer(own, "uid:1")                    # a member
+    monkeypatch.setattr(admin.os, "getgrouplist", lambda name, gid: [gid])
+    assert not admin.may_administer(own, "uid:1")               # not a member
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Unix socket")
+def test_the_socket_opens_to_the_group_once_it_exists(monkeypatch, tmp_path):
+    import stat
+    from types import SimpleNamespace
+    path = tmp_path / "s"
+    path.write_text("")
+    monkeypatch.setattr("grp.getgrnam", lambda name: (_ for _ in ()).throw(KeyError(name)))
+    admin._open_to_group(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600            # before the system install
+    monkeypatch.setattr("grp.getgrnam", lambda name: SimpleNamespace(gr_gid=os.getgid()))
+    admin._open_to_group(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o660
+    assert path.stat().st_gid == os.getgid()
 
 
 def test_nothing_listening_is_daemon_not_running():
@@ -309,3 +345,42 @@ async def test_a_stream_that_fails_says_so():
     assert admin.parse_answer(answers[0]) == "first"
     with pytest.raises(admin.AdminError, match="could not complete the request: disk on fire"):
         admin.parse_answer(answers[1])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows pipe")
+@pytest.mark.asyncio
+async def test_a_pipe_client_that_never_asks_is_dropped(monkeypatch):
+    import time
+    import pywintypes
+    import win32file
+    from steerholm import winpipe
+    monkeypatch.setattr(admin, "IDLE_TIMEOUT", 0.5)
+    server = admin.AdminServer({})
+    await server.start()
+    try:
+        client = winpipe.open_pipe(admin.PIPE_NAME)
+        started = time.monotonic()
+
+        def read():
+            try:
+                win32file.ReadFile(client, 1)
+            except pywintypes.error:
+                return time.monotonic() - started
+        dropped_after = await asyncio.to_thread(read)
+        client.Close()
+        assert dropped_after is not None and dropped_after < 10
+    finally:
+        await server.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows group lookups")
+def test_away_from_the_domain_the_sign_in_groups_decide(monkeypatch):
+    def offline(sid):
+        raise RuntimeError("The domain controller cannot be reached.")
+    monkeypatch.setattr(admin, "_local_groups", offline)
+    monkeypatch.setattr(admin, "_group_sid", lambda: "S-1-5-21-1-2-3-4242")
+    someone, daemon = "S-1-5-21-1-2-3-1001", "S-1-5-19"
+    assert admin.may_administer(someone, daemon, {"S-1-5-21-1-2-3-4242"})       # a member
+    assert admin.may_administer(someone, daemon, {"S-1-5-32-544"})             # an administrator
+    assert not admin.may_administer(someone, daemon, {"S-1-5-32-545"})         # just a user
+    assert not admin.may_administer(someone, daemon, None)
