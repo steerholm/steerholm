@@ -1,0 +1,1 @@
+ERROR    steerholm:gateway.py:963 Could not open the admin channel at \\.\pipe\steerholm-test-a3d41eb1e55844a58e7ccb167f122e07: AF_UNIX path too long

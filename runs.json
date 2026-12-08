@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 57,
+    "run_id": "48034745510",
+    "date": "2026-12-08T10:13:28Z",
+    "ref": "stage2/spawner-windows",
+    "commit": "07486aa3563b735bf1c502b0995f170d58187b31",
+    "trigger": "workflow_dispatch",
+    "passed": 2445,
+    "failed": 0,
+    "skipped": 104
+  },
+  {
     "run_number": 55,
     "run_id": "47836720797",
     "date": "2026-12-07T14:27:05Z",

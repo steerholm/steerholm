@@ -1,0 +1,4 @@
+WARNING  steerholm.spawner:spawner_win.py:208 Refused to start a server: 1 validation error for StartRequest
+owner
+  Field required [type=missing, input_value={'command': ['x']}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/missing
