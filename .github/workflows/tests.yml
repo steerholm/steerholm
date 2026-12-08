@@ -109,7 +109,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $password = "St-" + [guid]::NewGuid().ToString("N").Substring(0, 16) + "!9a"
+          # 14 characters at most, or `net user` stops to ask about old Windows.
+          $password = "S-" + [guid]::NewGuid().ToString("N").Substring(0, 9) + "!a"
           net user steerholmowner $password /add
       # Tests run as SYSTEM through a one-off scheduled task, as the spawner
       # runs; the task's output is shown here.

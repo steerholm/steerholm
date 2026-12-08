@@ -5,17 +5,19 @@ daemon's account on its own named pipe, and keeps one connection per server.
 
 - The owner is logged on with S4U (winlogon), their profile loaded and their
   environment built by Windows for that logon (CreateEnvironmentBlock).
-- Each server gets a pipe of its own, under a random name only the daemon's
-  account may open. The daemon connects to it, then the server is started
-  with its stdin and stdout on the spawner's end — so it never reads before
-  the daemon is there — with no window, in a job object that ends everything
-  in it when the job is closed.
+- Each server gets two pipes of its own, one each way, under random names only
+  the daemon's account may open. Two, not one: a process given one
+  synchronous pipe as both stdin and stdout deadlocks, its write queued behind
+  its own pending read. The daemon connects to both, then the server is
+  started with its stdin and stdout on the spawner's ends — so it never reads
+  before the daemon is there — with no window, in a job object that ends
+  everything in it when the job is closed.
 - When the connection closes (the daemon stopped the server, or is gone), the
   server gets STOP_GRACE to exit, then its job ends it and what it started.
   If the spawner itself ends, Windows closes its jobs and so ends every server.
 
 Request: one JSON line {"owner": <SID>, "command": [...], "env": {...}}.
-Answers: {"ok": true, "pipe": <name>} once the owner is logged on, then
+Answers: {"ok": true, "pipes": [<stdin>, <stdout>]} once the owner is logged on, then
 {"ok": true, "pid": n} once the server runs; {"ok": false, "error": ...}
 instead of either.
 
@@ -186,17 +188,21 @@ class WindowsSpawner:
         if peer != self.daemon_sid:
             logger.warning("Refused a connection from %s", peer)
             return
-        logon = server = None
+        logon = None
+        pipes = []                  # (name, handle): the server's stdin, then its stdout
         try:
             request = StartRequest.model_validate_json(_read_line(control))
             logon = Logon(*check_owner(request.owner, self.daemon_sid))
-            name = _SERVER_PIPE + secrets.token_hex(16)
-            server = win32pipe.CreateNamedPipe(
-                name, win32pipe.PIPE_ACCESS_DUPLEX | _FIRST_PIPE_INSTANCE,
-                win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
-                | _REJECT_REMOTE_CLIENTS,
-                1, _PIPE_BUFFER, _PIPE_BUFFER, 0, self._security)
+            for _ in range(2):
+                name = _SERVER_PIPE + secrets.token_hex(16)
+                pipes.append((name, win32pipe.CreateNamedPipe(
+                    name, win32pipe.PIPE_ACCESS_DUPLEX | _FIRST_PIPE_INSTANCE,
+                    win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
+                    | _REJECT_REMOTE_CLIENTS,
+                    1, _PIPE_BUFFER, _PIPE_BUFFER, 0, self._security)))
         except (ValueError, OSError, pywintypes.error) as e:
+            for _, handle in pipes:
+                handle.Close()
             if logon:
                 logon.close()
             logger.warning("Refused to start a server: %s", _message(e))
@@ -204,14 +210,15 @@ class WindowsSpawner:
             return
         job = process = None
         try:
-            _write_line(control, {"ok": True, "pipe": name})
-            # The daemon opens its end; only then does the server start, so it
+            _write_line(control, {"ok": True, "pipes": [name for name, _ in pipes]})
+            # The daemon opens its ends; only then does the server start, so it
             # never reads from a pipe nobody is on.
-            _connect(server, name, timeout=REQUEST_TIMEOUT)
-            if _pipe_peer_sid(int(server), server=False) != self.daemon_sid:
-                raise ValueError("Someone other than the daemon opened the server's pipe.")
+            for name, handle in pipes:
+                _connect(handle, name, timeout=REQUEST_TIMEOUT)
+                if _pipe_peer_sid(int(handle), server=False) != self.daemon_sid:
+                    raise ValueError("Someone other than the daemon opened the server's pipe.")
             env = {**logon.env, **request.env}
-            job, process, pid = _start(logon, request.command, env, server)
+            job, process, pid = _start(logon, request.command, env, pipes[0][1], pipes[1][1])
             _write_line(control, {"ok": True, "pid": pid})
             logger.info("Started %s as %s (pid %d)", request.command[0], request.owner, pid)
         except (ValueError, OSError, pywintypes.error) as e:
@@ -221,7 +228,8 @@ class WindowsSpawner:
             except pywintypes.error:
                 pass
         finally:
-            server.Close()          # the server holds its own copy
+            for _, handle in pipes:
+                handle.Close()      # the server holds its own copies
         try:
             if process:
                 _wait_until_closed(control)
@@ -231,20 +239,19 @@ class WindowsSpawner:
             logon.close()
 
 
-def _start(logon: Logon, command: List[str], env: Dict[str, str], pipe):
+def _start(logon: Logon, command: List[str], env: Dict[str, str], stdin, stdout):
     executable = shutil.which(command[0], path=env.get("PATH")) or command[0]
     command_line = subprocess.list2cmdline([executable, *command[1:]])
     errors, opened = _stderr()
     startup = win32process.STARTUPINFO()
     startup.dwFlags = win32con.STARTF_USESTDHANDLES
-    startup.hStdInput = startup.hStdOutput = pipe
-    startup.hStdError = errors
+    startup.hStdInput, startup.hStdOutput, startup.hStdError = stdin, stdout, errors
     job = win32job.CreateJobObject(None, "")
     limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
     limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, limits)
     with _inherit:
-        handles = [int(pipe), int(startup.hStdError)]
+        handles = [int(stdin), int(stdout), int(errors)]
         for handle in handles:
             win32api.SetHandleInformation(handle, win32con.HANDLE_FLAG_INHERIT, 1)
         try:
@@ -402,11 +409,18 @@ async def _server_stream(control) -> "_PipeStream":
         answer = json.loads(await anyio.to_thread.run_sync(_read_line, control))
         if not answer.get("ok"):
             raise SpawnerError(answer.get("error") or "The spawner refused.")
+        stdin, stdout = answer["pipes"]
         loop = asyncio.get_running_loop()
+        writing, protocol = await loop.create_pipe_connection(
+            lambda: asyncio.StreamReaderProtocol(asyncio.StreamReader()), stdin)
         reader = asyncio.StreamReader()
-        transport, protocol = await loop.create_pipe_connection(
-            lambda: asyncio.StreamReaderProtocol(reader), answer["pipe"])
-        stream = _PipeStream(reader, asyncio.StreamWriter(transport, protocol, reader, loop))
+        try:
+            reading, _ = await loop.create_pipe_connection(
+                lambda: asyncio.StreamReaderProtocol(reader), stdout)
+        except BaseException:
+            writing.close()
+            raise
+        stream = _PipeStream(reader, asyncio.StreamWriter(writing, protocol, None, loop), reading)
     except (pywintypes.error, ValueError, OSError) as e:
         raise SpawnerError(f"The spawner failed: {_message(e)}") from None
     try:
@@ -441,10 +455,11 @@ def _ask(pipe: str, owner_sid: str, command: List[str], env: Dict[str, str]):
 
 
 class _PipeStream(anyio.abc.ByteStream):
-    """asyncio's pipe connection as the anyio stream socket_transport reads."""
+    """asyncio's two pipe connections — to the server's stdin and from its
+    stdout — as the anyio stream socket_transport reads."""
 
-    def __init__(self, reader: "asyncio.StreamReader", writer: "asyncio.StreamWriter"):
-        self._reader, self._writer = reader, writer
+    def __init__(self, reader: "asyncio.StreamReader", writer: "asyncio.StreamWriter", reading):
+        self._reader, self._writer, self._reading = reader, writer, reading
 
     async def receive(self, max_bytes: int = 65536) -> bytes:
         data = await self._reader.read(max_bytes)
@@ -463,4 +478,5 @@ class _PipeStream(anyio.abc.ByteStream):
         self._writer.close()
 
     async def aclose(self) -> None:
-        self._writer.close()
+        self._writer.close()        # the server reads end-of-input
+        self._reading.close()
