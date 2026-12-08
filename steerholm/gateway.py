@@ -30,6 +30,7 @@ from .events import DecisionEvent, EventLog, now_iso, read_events, summarize_arg
 from .models import AgentPolicy, Owner
 from .permissions import PermissionEngine, glob_matches
 from .process_manager import SteerholmDaemon
+from .spawner import owner_refusal
 
 logger = logging.getLogger("steerholm")
 
@@ -644,11 +645,21 @@ class SteerholmGateway:
             raise ValueError("The servers you add run as you, and Steerholm does not run "
                              "servers as root or a system account. Add it as the user it "
                              "should run as.")
+        if args.get("command"):
+            self._refuse_if_unrunnable(caller)
         self.config_manager.add_server(
             args.get("name"), command=args.get("command"), url=args.get("url"),
             env=args.get("env") or {}, owner=_owner(caller),
         )
         return self._apply_server_changes()
+
+    def _refuse_if_unrunnable(self, owner: str) -> None:
+        """A stdio server the spawner could never start as its owner is refused
+        now, rather than added and then reported failed: the owner's account
+        alone tells. Only where the spawner starts servers (the system
+        install); otherwise they run as the daemon's own user."""
+        if self.daemon.spawner and (refusal := owner_refusal(owner)):
+            raise ValueError(refusal)
 
     async def _admin_modify_server(self, caller: str, args: dict) -> dict:
         name = args.get("name")
@@ -656,6 +667,9 @@ class SteerholmGateway:
         if before is None:
             raise ValueError(f"Server '{name}' not found.")
         before = before.model_copy(deep=True)
+        if args.get("command") and before.owner is not None:
+            # It keeps its owner, who it would now be started as.
+            self._refuse_if_unrunnable(before.owner.id)
         after = self.config_manager.modify_server(
             name, command=args.get("command"), url=args.get("url"),
             env=args.get("env") or {}, unset=list(args.get("unset") or []),

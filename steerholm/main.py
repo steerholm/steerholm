@@ -517,12 +517,12 @@ def spawner(
     system install's service (Linux and macOS); not for people to run."""
     import logging
     import sys
-    import anyio
-    from .spawner import DEFAULT_SOCKET, run_spawner
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     if os.name == "nt":
-        err_console.print("[bold red]Error:[/bold red] The spawner runs on Linux and macOS.")
-        raise typer.Exit(code=2)
+        _run_windows_spawner(daemon_account)
+        return
+    import anyio
+    from .spawner import DEFAULT_SOCKET, run_spawner
     import pwd
     try:
         uid = (pwd.getpwuid(int(daemon_account)) if daemon_account.isdigit()
@@ -531,6 +531,29 @@ def spawner(
         err_console.print(f"[bold red]Error:[/bold red] No account '{escape(daemon_account)}'.")
         raise typer.Exit(code=2)
     anyio.run(run_spawner, DEFAULT_SOCKET, uid)
+
+
+def _run_windows_spawner(daemon_account: str) -> None:
+    import threading
+    import pywintypes
+    import win32security
+    from .spawner_win import WindowsSpawner
+    try:
+        sid, _, _ = win32security.LookupAccountName(None, daemon_account)
+    except pywintypes.error:
+        err_console.print(f"[bold red]Error:[/bold red] No account '{escape(daemon_account)}'.")
+        raise typer.Exit(code=2)
+    spawner = WindowsSpawner(win32security.ConvertSidToStringSid(sid)).start()
+    # Until stopped. When this process ends, Windows closes its job objects and
+    # so ends every server it started.
+    stopped = threading.Event()
+    try:
+        while not stopped.wait(1):
+            pass
+    except KeyboardInterrupt:
+        pass
+    finally:
+        spawner.close()
 
 
 # Windows runs the daemon as a per-user logon Scheduled Task (the mirror of the

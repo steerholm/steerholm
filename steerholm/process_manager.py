@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 import shlex
 import shutil
 import time
@@ -13,7 +14,6 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from .accountenv import account_env
 from .sockettransport import socket_transport
-from .spawner import launch
 from .models import Server, ServerType
 
 logger = logging.getLogger("steerholm")
@@ -98,7 +98,13 @@ class ServerProcess:
                         f"Invalid empty command for {self.server_config.name}"
                     )
                 if self._spawner:
-                    async with launch(self._spawner, self._owner_uid(), parts,
+                    # Loaded only here: an install that does not use the
+                    # spawner never loads it (on Windows, LSA and pywin32).
+                    if os.name == "nt":
+                        from .spawner_win import launch
+                    else:
+                        from .spawner import launch
+                    async with launch(self._spawner, self._owner_id(), parts,
                                       self.server_config.env) as stream:
                         async with socket_transport(stream) as (read, write):
                             await self._serve_session(read, write)
@@ -125,11 +131,14 @@ class ServerProcess:
             self.session = None
             self._ready.set()
 
-    def _owner_uid(self) -> int:
+    def _owner_id(self):
+        """The owner as the spawner takes it: a uid, or on Windows a SID."""
         owner = self.server_config.owner
-        if owner is None or not owner.id.startswith("uid:"):
-            raise ValueError(f"Server {self.server_config.name} has no owner to run as.")
-        return int(owner.id[4:])
+        if owner is not None and os.name == "nt" and owner.id.startswith("S-"):
+            return owner.id
+        if owner is not None and owner.id.startswith("uid:"):
+            return int(owner.id[4:])
+        raise ValueError(f"Server {self.server_config.name} has no owner to run as.")
 
     async def _serve_session(self, read, write):
         async with ClientSession(read, write) as session:
@@ -173,12 +182,12 @@ class ServerProcess:
 
 class SteerholmDaemon:
     def __init__(self, spawner: Optional[str] = None):
-        self._spawner = spawner             # see ServerProcess
+        self.spawner = spawner              # see ServerProcess
         self.shared_processes: Dict[str, ServerProcess] = {}
         self.server_health: Dict[str, ServerHealth] = {}
 
     async def start_shared_server(self, server: Server):
-        proc = ServerProcess(server, spawner=self._spawner)
+        proc = ServerProcess(server, spawner=self.spawner)
         # Reported while it comes up: the daemon answers before its servers have
         # started, and "stopped" would say the opposite of what is happening.
         self.server_health[server.name] = ServerHealth(state="starting")

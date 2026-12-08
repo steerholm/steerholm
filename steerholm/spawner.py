@@ -28,7 +28,7 @@ import subprocess
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import anyio
 from anyio.abc import SocketAttribute, UNIXSocketStream
@@ -60,6 +60,28 @@ class StartRequest(BaseModel, strict=True):
     env: Dict[str, str] = {}                    # the server's own, over its owner's
 
 
+ENTRA_REFUSAL = ("Steerholm cannot run servers as a Microsoft Entra ID account: Windows can "
+                 "start a process as one only while it is signed in.")
+
+
+def owner_refusal(identity: str) -> Optional[str]:
+    """Why the spawner can never start a server as `identity` (a `uid:<n>` or a
+    SID), known from the identity alone; None when only its account can tell.
+    The daemon asks at `add server`, so the refusal comes before anything is
+    saved, not later as a failed start."""
+    if identity.startswith("uid:"):
+        uid = int(identity[4:])
+        if 0 < uid < FIRST_USER_UID:
+            return (f"uid {uid} is a system account; the spawner starts servers only as "
+                    f"people's accounts.")
+        return None
+    if identity.startswith("S-1-12-1-"):
+        return ENTRA_REFUSAL
+    if identity.startswith("S-") and not identity.startswith("S-1-5-21-"):
+        return f"{identity} is not a person's account."
+    return None
+
+
 def check_owner(uid: int, daemon_uid: int) -> Any:
     """The account a server may be started as, or ValueError. The daemon is
     trusted to name the owner; these limits hold whatever it asks."""
@@ -68,9 +90,8 @@ def check_owner(uid: int, daemon_uid: int) -> Any:
         raise ValueError("The spawner never starts a server as root.")
     if uid == daemon_uid:
         raise ValueError("The spawner never starts a server as the daemon's own account.")
-    if uid < FIRST_USER_UID:
-        raise ValueError(f"uid {uid} is a system account; the spawner starts servers "
-                         f"only as people's accounts.")
+    if refusal := owner_refusal(f"uid:{uid}"):
+        raise ValueError(refusal)
     try:
         return pwd.getpwuid(uid)
     except KeyError:

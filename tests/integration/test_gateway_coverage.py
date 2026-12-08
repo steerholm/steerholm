@@ -692,6 +692,53 @@ async def test_a_server_cannot_be_added_by_root_or_system(config_manager, caller
     assert config_manager.get_server("git") is None
 
 
+ENTRA = "S-1-12-1-1111-2222-3333-4444"
+
+
+@pytest.mark.asyncio
+async def test_where_the_spawner_starts_servers_one_it_never_could_is_refused_at_add(config_manager):
+    # An Entra ID account has no logon the spawner can use: say so now, not
+    # with a failed start after "Added".
+    gateway = make_gateway(config_manager)
+    gateway.daemon.spawner = "/run/steerholm/spawner.sock"
+    with pytest.raises(ValueError, match="Microsoft Entra ID"):
+        await gateway.admin_handlers()["add_server"](ENTRA, {"name": "git", "command": "x"})
+    assert config_manager.get_server("git") is None
+    # A remote server is not started by the spawner.
+    await gateway.admin_handlers()["add_server"](ENTRA, {"name": "api", "url": "http://x/mcp"})
+    assert config_manager.get_server("api") is not None
+
+
+@pytest.mark.asyncio
+async def test_switching_a_server_to_a_command_checks_who_it_would_run_as(config_manager):
+    from steerholm.models import Owner
+    gateway = make_gateway(config_manager)
+    gateway.daemon.spawner = "/run/steerholm/spawner.sock"
+    config_manager.add_server("api", url="http://x/mcp", owner=Owner(id=ENTRA, name="e"))
+    # Changed by someone else: the owner, not the caller, is who it runs as.
+    with pytest.raises(ValueError, match="Microsoft Entra ID"):
+        await gateway.admin_handlers()["modify_server"]("uid:1000", {"name": "api", "command": "x"})
+    assert config_manager.get_server("api").url == "http://x/mcp"
+
+
+@pytest.mark.asyncio
+async def test_without_the_spawner_its_limits_do_not_apply(config_manager):
+    # The per-user install runs servers as the daemon's own user.
+    gateway = make_gateway(config_manager)
+    await gateway.admin_handlers()["add_server"](ENTRA, {"name": "git", "command": "x"})
+    assert config_manager.get_server("git") is not None
+
+
+@pytest.mark.parametrize("identity,refused", [
+    ("uid:1000", None), ("uid:20", "system account"), (ENTRA, "Microsoft Entra ID"),
+    ("S-1-5-21-1-2-3-1001", None), ("S-1-5-32-544", "not a person's account"),
+])
+def test_the_account_types_the_spawner_refuses(identity, refused):
+    from steerholm.spawner import owner_refusal
+    answer = owner_refusal(identity)
+    assert (answer is None) if refused is None else (refused in answer)
+
+
 def test_an_account_name_resolves_and_falls_back(monkeypatch):
     from steerholm import admin
     me = admin.own_identity()

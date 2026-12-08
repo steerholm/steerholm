@@ -64,16 +64,17 @@ jobs:
           path: allure-results
           if-no-files-found: ignore
 
-  # The spawner starting servers as another account: needs root and a second
-  # account, which the runners allow (passwordless sudo).
+  # The spawner starting servers as another account: needs root (SYSTEM on
+  # Windows) and a second account, which the runners allow.
   spawner-root:
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, osname: Linux }
-          - { os: macos-latest,  osname: macOS }
+          - { os: ubuntu-latest,  osname: Linux }
+          - { os: macos-latest,   osname: macOS }
+          - { os: windows-latest, osname: Windows }
     runs-on: ${{ matrix.os }}
     env:
       ALLURE_OS: ${{ matrix.osname }}
@@ -85,6 +86,7 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
       - name: Create a throwaway owner
+        if: runner.os != 'Windows'
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
             sudo dscl . -create /Users/steerholmowner
@@ -99,9 +101,40 @@ jobs:
             sudo useradd -m -s /bin/bash steerholmowner
           fi
       - name: Spawner as root
+        if: runner.os != 'Windows'
         run: |
           sudo env STEERHOLM_TEST_OWNER=steerholmowner ALLURE_OS="$ALLURE_OS" \
             "$(command -v python)" -m pytest tests/root --alluredir=allure-results -q
+      - name: Create a throwaway owner (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $password = "St-" + [guid]::NewGuid().ToString("N").Substring(0, 16) + "!9a"
+          net user steerholmowner $password /add
+      # Tests run as SYSTEM through a one-off scheduled task, as the spawner
+      # runs; the task's output is shown here.
+      - name: Spawner as SYSTEM
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $py = (Get-Command python).Source
+          $dir = (Get-Location).Path
+          $lines = @(
+            '@echo off',
+            "cd /d `"$dir`"",
+            'set STEERHOLM_TEST_OWNER=steerholmowner',
+            "set ALLURE_OS=$env:ALLURE_OS",
+            "`"$py`" -m pytest tests/root --alluredir=allure-results -q > root.log 2>&1",
+            'echo %errorlevel% > root.exit'
+          )
+          Set-Content -Path run-root.cmd -Value $lines -Encoding ascii
+          schtasks /create /tn steerholm-root /ru SYSTEM /sc once /st 23:59 /tr "`"$dir\run-root.cmd`"" /f
+          schtasks /run /tn steerholm-root
+          $deadline = (Get-Date).AddMinutes(10)
+          while (-not (Test-Path root.exit) -and (Get-Date) -lt $deadline) { Start-Sleep 2 }
+          if (Test-Path root.log) { Get-Content root.log }
+          if (-not (Test-Path root.exit)) { throw "The SYSTEM test run did not finish." }
+          exit [int](Get-Content root.exit).Trim()
       - uses: actions/upload-artifact@v4
         if: always()
         with:

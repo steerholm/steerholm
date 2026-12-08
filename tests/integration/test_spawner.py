@@ -216,7 +216,7 @@ def test_the_spawners_limits():
 def test_a_server_without_an_owner_is_not_started():
     proc = ServerProcess(Server(name="s", command="x"), spawner="/nowhere")
     with pytest.raises(ValueError, match="no owner"):
-        proc._owner_uid()
+        proc._owner_id()
 
 
 @pytest.mark.asyncio
