@@ -56,6 +56,52 @@ Give a server anything else it needs with `--env`. Those most often needed:
 
 The full list of variables is in the [CLI reference](/reference/cli#a-servers-environment).
 
+## What a server can use
+
+A stdio server runs as you — the account that added it — whether or not you're
+signed in. It can use what your account can use on this machine:
+
+- your files and folders, including credentials kept in files: `~/.aws/credentials`,
+  `~/.kube/config`, `~/.npmrc`, `.env` files, SSH keys without a passphrase
+- the values you give it with `--env`: API tokens, connection strings, keys
+- anything it reaches over the network with those credentials
+- the machine's own identity, such as a cloud instance role
+
+It can't use what only exists while you're signed in, so give those credentials
+with `--env` or a file instead:
+
+| Not available to a server | Instead |
+|---|---|
+| macOS Keychain, Windows Credential Manager and anything Windows encrypts for your sign-in, GNOME Keyring, KWallet | A token with `--env`, or the tool's file-based store |
+| A running `ssh-agent`, SSH keys with a passphrase | A deploy key without a passphrase, or an HTTPS token |
+| Windows sign-in to the network as you: file shares, SQL Server with Windows authentication, intranet sites | A username and password, or a token, with `--env` |
+| Sign-ins a CLI picked up in your session, such as single sign-on in a browser | A token for that service with `--env` |
+
+<Warning>
+  A server is trusted with your account: it can read and change anything you can.
+  Add only servers you trust, and pin their version (`npx -y package@1.2.3`,
+  `uvx package@1.2.3`) so a new release doesn't run until you choose it.
+</Warning>
+
+Some accounts can't own stdio servers:
+
+- **Microsoft Entra ID accounts** (Windows machines joined to Entra ID): Windows
+  can start a process as one only while it's signed in, so `holm add server
+  --command` refuses them. Remote servers (`--url`) work.
+- **Root, SYSTEM and service accounts**: add the server as the person it should
+  run as.
+
+<Note>
+  On macOS a server gets at most 16 of your account's groups, the most macOS
+  allows; access through a group past the 16th isn't available to it.
+</Note>
+
+<Note>
+  Active Directory accounts on Windows are less tested than local accounts, so you
+  may run into problems we haven't seen. Please
+  [report them](https://github.com/steerholm/steerholm/issues).
+</Note>
+
 ## Confirm it's running
 
 `list servers` shows every server with its transport and live status; `show server`

@@ -38,8 +38,10 @@ HTTP servers (not both); the server type is inferred. Pass config or secrets to 
 stdio server with `--env` (repeatable).
 
 The account that adds a server owns it, and a server with a command runs as that
-account. Add it as the user it should run as: run as root, the command is
-refused.
+account, whether or not it's signed in. Add it as the user it should run as: run
+as root, SYSTEM or a service account, the command is refused, and so is a
+Microsoft Entra ID account. What a server can use as you is in
+[Add a server](/guides/add-a-server#what-a-server-can-use).
 
 ```bash
 # Stdio server

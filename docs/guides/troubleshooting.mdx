@@ -175,3 +175,26 @@ transient failure may clear on its own. These show up in the audit log as
 `error` rather than `denied` (`holm log --status error`), which is how you tell
 "the server broke" from "policy refused it". See
 [Error codes](/concepts/error-codes) for the full list.
+
+## A server can't find its credentials
+
+A server that works in your terminal but fails under Steerholm usually relies on
+something that only exists while you're signed in: the macOS Keychain, Windows
+Credential Manager, a running `ssh-agent`, or Windows signing you in to the
+network. Steerholm starts servers without a sign-in, so those aren't there. Give
+the credential with `--env` or a file instead —
+[What a server can use](/guides/add-a-server#what-a-server-can-use) lists each one
+and its replacement:
+
+```bash
+holm modify server github --env "GITHUB_TOKEN=ghp_..."
+```
+
+## "Steerholm cannot run servers as a Microsoft Entra ID account"
+
+You're signed in to Windows with an Entra ID account. Windows can start a process
+as one only while it's signed in, and Steerholm starts servers without a sign-in,
+so it refuses a server with a command. Add servers with a local account — they
+then run as that account, with its files rather than yours — or use a remote
+server (`--url`).
+
