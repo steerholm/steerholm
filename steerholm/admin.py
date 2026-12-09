@@ -70,11 +70,7 @@ def channel_name() -> str:
 
 # ── who is on the other end ─────────────────────────────────────────
 
-def own_identity() -> str:
-    """The account this process runs as, in the form `peer_identity` reports."""
-    if os.name == "nt":
-        return _process_sid(os.getpid())
-    return f"uid:{os.getuid()}"
+own_identity = _config.own_identity
 
 
 # Accounts that can own nothing that runs: root, and on Windows SYSTEM,
@@ -284,8 +280,11 @@ class AdminServer:
     `async handler(caller, args)`; a ValueError from it is the refusal the
     caller sees, anything else is logged and reported as an internal error."""
 
-    def __init__(self, handlers: Dict[str, Handler]):
+    def __init__(self, handlers: Dict[str, Handler], refusal: Optional[str] = None):
         self._handlers = handlers
+        # Set when the daemon cannot use its stored data: every request, from
+        # anyone allowed to ask, is answered with it.
+        self._refusal = refusal
         self._own = own_identity()
         self._servers = []
         self._pipe = None
@@ -405,6 +404,8 @@ class AdminServer:
         if not may_administer(caller, self._own, signed_in_groups):
             logger.warning("Refused an admin request from %s.", caller)
             return None, None, None, {"ok": False, "error": NOT_ALLOWED}
+        if self._refusal is not None:
+            return None, None, None, {"ok": False, "error": self._refusal}
         try:
             request = json.loads(line)
             op, args = request["op"], request.get("args") or {}

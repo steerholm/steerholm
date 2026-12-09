@@ -756,3 +756,20 @@ async def test_the_owner_is_the_caller_not_what_the_request_says(config_manager)
     await gateway.admin_handlers()["add_agent"](own_identity(), {"name": "coder", "owner": claim})
     assert config_manager.get_server("git").owner.id == own_identity()
     assert config_manager.get_agent("coder").owner.id == own_identity()
+
+
+@pytest.mark.asyncio
+async def test_a_spawner_that_cannot_start_leaves_no_channel_open(config_manager, monkeypatch):
+    import uvicorn
+    from steerholm import admin
+    gateway = make_gateway(config_manager)
+
+    async def broken():
+        raise RuntimeError("The daemon's own spawner did not start.")
+    monkeypatch.setattr(gateway.daemon, "open_spawner", broken)
+    monkeypatch.setattr(uvicorn, "Server", lambda config: MagicMock())
+    monkeypatch.setattr(uvicorn, "Config", lambda *a, **k: MagicMock())
+    with pytest.raises(RuntimeError, match="spawner did not start"):
+        await gateway.serve("127.0.0.1", 0)
+    with pytest.raises(admin.DaemonNotRunning):              # the channel closed with it
+        admin.request("ping")

@@ -74,7 +74,17 @@ class StartRequest(BaseModel, strict=True):
 
 
 def check_owner(sid: str, daemon_sid: str):
-    """(name, domain) of the account a server may be started as, or ValueError."""
+    """(name, domain) of the account a server may be started as, or ValueError.
+
+    A spawner not running as SYSTEM — the daemon's own, run as a person (`holm
+    serve`) — can only start servers as that person."""
+    me = own_identity()
+    if me != _SYSTEM:
+        if sid != me:
+            raise ValueError("This Steerholm runs as your account, so it can start servers "
+                             "only as that account.")
+        name, domain, _ = win32security.LookupAccountSid(None, win32security.ConvertStringSidToSid(sid))
+        return name, domain
     if is_system_account(sid):
         raise ValueError("The spawner never starts a server as SYSTEM or a service account.")
     if sid == daemon_sid:
@@ -92,9 +102,23 @@ def check_owner(sid: str, daemon_sid: str):
 
 
 class Logon:
-    """An owner logged on for one server: token, loaded profile, environment."""
+    """An owner logged on for one server: token, loaded profile, environment.
+    A spawner not running as SYSTEM starts servers as its own account, with a
+    restricted copy of its own token — no logon, and no privilege needed."""
 
     def __init__(self, name: str, domain: str):
+        if own_identity() != _SYSTEM:
+            own = win32security.OpenProcessToken(win32api.GetCurrentProcess(),
+                                                 win32con.MAXIMUM_ALLOWED)
+            try:
+                self.token = win32security.CreateRestrictedToken(own, 0, None, None, None)
+            finally:
+                own.Close()
+            self.profile = None             # its own, loaded already
+            self.home = win32profile.GetUserProfileDirectory(self.token)
+            block = win32profile.CreateEnvironmentBlock(self.token, False)
+            self.env = _sdk_names(block)
+            return
         self.token = s4u_token(name, domain)
         try:
             self.profile = win32profile.LoadUserProfile(
@@ -104,15 +128,21 @@ class Logon:
         except BaseException:
             self.token.Close()
             raise
-        self.env = {k.upper(): v for k, v in block.items()
-                    if k.upper() in DEFAULT_INHERITED_ENV_VARS and not v.startswith("()")}
+        self.env = _sdk_names(block)
 
     def close(self) -> None:
-        try:
-            win32profile.UnloadUserProfile(self.token, self.profile)
-        except pywintypes.error:
-            pass                    # still in use by something else; Windows unloads it later
+        if self.profile is not None:
+            try:
+                win32profile.UnloadUserProfile(self.token, self.profile)
+            except pywintypes.error:
+                pass                # still in use by something else; Windows unloads it later
         self.token.Close()
+
+
+def _sdk_names(block: Dict[str, str]) -> Dict[str, str]:
+    """The variables the MCP SDK passes on, from an environment block."""
+    return {k.upper(): v for k, v in block.items()
+            if k.upper() in DEFAULT_INHERITED_ENV_VARS and not v.startswith("()")}
 
 
 # ── the spawner (SYSTEM) ────────────────────────────────────────────

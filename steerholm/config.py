@@ -19,10 +19,55 @@ from .files import read_text, restrict, write_atomic
 logger = logging.getLogger("steerholm.config")
 
 
+# Below this, an account is the system's own (a service), never a person's.
+FIRST_USER_UID = 500 if sys.platform == "darwin" else 1000
+# Windows accounts that are people: local and Active Directory, and Entra ID.
+_PERSON_SIDS = ("S-1-5-21-", "S-1-12-1-")
+
+
+def own_identity() -> str:
+    """The account this process runs as: `uid:<n>`, or on Windows its SID."""
+    if os.name != "nt":
+        return f"uid:{os.geteuid()}"
+    import win32api
+    import win32con
+    import win32security
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
+        sid, _ = win32security.GetTokenInformation(token, win32security.TokenUser)
+    finally:
+        token.Close()
+    return win32security.ConvertSidToStringSid(sid)
+
+
+def is_service_account(identity: str) -> bool:
+    """Whether an account is root, SYSTEM, or a service or system account,
+    rather than a person's. A daemon run as one is the system install's: its
+    state is the system store, and it starts no server as itself."""
+    if identity.startswith("uid:"):
+        uid = int(identity[4:])
+        return uid == 0 or uid < FIRST_USER_UID
+    return not identity.startswith(_PERSON_SIDS)
+
+
+def system_store() -> Path:
+    """The system install's state, which only its service account may write."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "Steerholm"
+    if sys.platform == "darwin":
+        return Path("/Library/Application Support/Steerholm")
+    return Path("/var/lib/steerholm")
+
+
 def _get_config_dir() -> Path:
+    """Where the state is: STEERHOLM_CONFIG_DIR when set (a separate daemon for
+    testing); the system store for a daemon run as a service account; the
+    person's own folder otherwise."""
     override = os.environ.get("STEERHOLM_CONFIG_DIR")
     if override:
         return Path(override)
+    if is_service_account(own_identity()):
+        return system_store()
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
         return base / "steerholm"
@@ -111,10 +156,10 @@ def validate_env_key(key: str) -> None:
 class UnusableStateError(Exception):
     """The on-disk state cannot be used as it stands, so Steerholm refuses to.
 
-    The base for every such case, so the places that must refuse — the CLI's
-    gate, `holm serve`, the daemon entry point — catch one thing and any later
-    case reaches them without each being edited. Every subclass is something a
-    restart cannot fix, which is why they share EX_CONFIG below.
+    The base for every such case, so the daemon catches one thing and any later
+    case reaches it without being edited. Every subclass is something a restart
+    cannot fix: the daemon stays up and gives the reason to every command
+    (gateway.run_daemon) rather than exit and be restarted.
     """
 
 
@@ -132,11 +177,6 @@ class ConfigError(UnusableStateError):
     """
 
 
-# sysexits.h EX_CONFIG, the exit code for an UnusableStateError from anything a service
-# manager runs. Named in the systemd unit's RestartPreventExitStatus: stored data
-# that could not be upgraded or read is not fixed by restarting, so restarting
-# just loops every RestartSec. Plain failure here is what that used to do.
-EX_CONFIG = 78
 
 
 def daemon_log_hint() -> str:

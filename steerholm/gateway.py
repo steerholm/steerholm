@@ -24,7 +24,7 @@ from . import __version__
 from .admin import (
     AdminServer, ChannelInUse, account_name, channel_name, is_system_account, refuse_if_taken,
 )
-from .config import ConfigManager
+from .config import ConfigManager, UnusableStateError
 from .errors import AUTHORIZATION_DENIED_CODE, authorization_denied, server_unavailable
 from .events import DecisionEvent, EventLog, now_iso, read_events, summarize_args
 from .models import AgentPolicy, Owner
@@ -138,7 +138,7 @@ def upgrade_state() -> None:
     The daemon does this, not the installer, so every way a new version
     arrives — the installer, `holm update`, a package manager — upgrades the
     data the same way: when the new daemon first starts. A failure leaves the
-    data as it was and stops the daemon with the reason in its log.
+    data as it was, and the daemon gives the reason to every command.
     """
     from . import migrations
     from .config import CONFIG_DIR, SchemaError
@@ -168,8 +168,26 @@ async def run_daemon(host: str, port: int) -> None:
     except ChannelInUse as e:
         logger.error(str(e))
         raise SystemExit(1)
-    upgrade_state()
-    await SteerholmGateway().serve(host, port)
+    try:
+        upgrade_state()
+        await SteerholmGateway().serve(host, port)
+    except UnusableStateError as e:
+        await _serve_unusable_state(str(e))
+
+
+async def _serve_unusable_state(reason: str) -> None:
+    """Stored data this daemon cannot use (from a newer version, or a
+    config.json it cannot load): serve nothing but the reason, to every `holm`
+    command, until stopped. Exiting instead would leave a person to find the
+    reason in a service log, and every service manager restarts a daemon that
+    exits — into the same refusal, in a loop."""
+    logger.error("%s", reason)
+    channel = AdminServer({}, refusal=reason)
+    await channel.start()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await channel.close()
 
 
 def _refuse_if_port_taken(host: str, port: int) -> None:
@@ -613,6 +631,7 @@ class SteerholmGateway:
     def admin_handlers(self) -> dict:
         """The requests the admin channel serves, by op name."""
         return {
+            "ping": self._admin_ping,
             "list_servers": self._admin_list_servers,
             "show_server": self._admin_show_server,
             "list_agents": self._admin_list_agents,
@@ -638,6 +657,10 @@ class SteerholmGateway:
         plan = self._reconcile_plan()
         self._reconcile_in_background()
         return plan
+
+    async def _admin_ping(self, caller: str, args: dict) -> str:
+        """For `holm status`: the daemon is up and serving."""
+        return "ok"
 
     async def _admin_add_server(self, caller: str, args: dict) -> dict:
         if is_system_account(caller):
@@ -962,19 +985,23 @@ class SteerholmGateway:
         except OSError as e:
             logger.error(f"Could not open the admin channel at {channel_name()}: {e}")
             raise SystemExit(1)
-        supervisor = asyncio.create_task(self._reconcile_loop())
-        # The servers start behind the open port, not before it. Managing them is
-        # one of the daemon's jobs, so it answers — health, status, control — from
-        # the moment it listens, reporting each server as starting until it is up.
-        # Started first, the port stayed closed for as long as the slowest server
-        # took (an `npx` download on a cold machine) and the installer reported a
-        # daemon that was simply busy as not answering.
-        self._reconcile_in_background()
+        supervisor = None
         try:
+            # Inside: if it cannot start, the channel still closes.
+            await self.daemon.open_spawner()
+            supervisor = asyncio.create_task(self._reconcile_loop())
+            # The servers start behind the open port, not before it. Managing
+            # them is one of the daemon's jobs, so it answers — health, status,
+            # control — from the moment it listens, reporting each server as
+            # starting until it is up. Started first, the port stayed closed for
+            # as long as the slowest server took (an `npx` download on a cold
+            # machine) and the installer reported a daemon that was simply busy
+            # as not answering.
+            self._reconcile_in_background()
             await server.serve()
         finally:
             await admin.close()
-            for task in [supervisor, *self._background]:
+            for task in [t for t in (supervisor, *self._background) if t is not None]:
                 task.cancel()
                 try:
                     await task
@@ -984,3 +1011,4 @@ class SteerholmGateway:
             # loop's teardown, which kills each one's main process only and
             # leaves what it started.
             await self.daemon.stop_all_shared()
+            await self.daemon.close_spawner()

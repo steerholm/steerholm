@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 import pytest
 from steerholm.models import Server, Agent, AgentPolicy, ToolPermission, ServerType
 
@@ -380,11 +381,33 @@ class TestConfigPlatformDir:
 
     def test_unix_config_dir(self, monkeypatch):
         monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:1000")
         from steerholm.config import _get_config_dir
         assert ".steerholm" in str(_get_config_dir())
 
+    def test_a_service_accounts_state_is_the_system_store(self, monkeypatch):
+        # The system install's daemon: nothing tells it where; who it is does.
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:998")
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert _cfg._get_config_dir() == Path("/var/lib/steerholm")
+        monkeypatch.setattr(sys, "platform", "darwin")
+        assert _cfg._get_config_dir() == Path("/Library/Application Support/Steerholm")
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "S-1-5-19")
+        monkeypatch.setenv("PROGRAMDATA", "/fake/programdata")
+        assert _cfg._get_config_dir() == Path("/fake/programdata") / "Steerholm"
+
+    def test_a_person_keeps_their_own_folder_and_the_override_wins(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:1000")
+        assert ".steerholm" in str(_cfg._get_config_dir())
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:0")
+        monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+        assert _cfg._get_config_dir() == tmp_path
+
     def test_windows_config_dir(self, monkeypatch):
         monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "S-1-5-21-1-2-3-1001")
         monkeypatch.setenv("APPDATA", "/fake/appdata")
         from steerholm.config import _get_config_dir
         path = _get_config_dir()
@@ -996,3 +1019,12 @@ def test_a_retention_change_with_one_bad_value_changes_nothing(config_manager):
     with pytest.raises(ValueError, match="age cannot be negative"):
         config_manager.set_audit_settings(max_files=9, max_age_days=-1)
     assert config_manager.config.audit == before
+
+
+@pytest.mark.parametrize("identity,service", [
+    ("uid:1000", False), ("uid:0", True), ("uid:20", True),
+    ("S-1-5-21-1-2-3-1001", False), ("S-1-12-1-1-2-3-4", False),     # local/AD, Entra ID: people
+    ("S-1-5-18", True), ("S-1-5-19", True), ("S-1-5-20", True), ("S-1-5-80-1-2", True),
+])
+def test_who_is_a_service_account(identity, service):
+    assert _cfg.is_service_account(identity) is service

@@ -95,7 +95,7 @@ class TestSteerholmDaemon:
 import pytest as _pytest
 from unittest.mock import AsyncMock as _AM, MagicMock as _MM
 
-from steerholm import accountenv as _accountenv, process_manager as _pm
+from steerholm import process_manager as _pm
 from steerholm.models import Server as _Server, ServerType as _ST
 
 
@@ -119,53 +119,35 @@ def _session_mock(tools=()):
     return s
 
 
+def _fake_launch(calls):
+    def launch(address, owner, command, env):
+        calls.append((address, owner, command, env))
+        return _AsyncCM("stream")
+    return lambda: launch
+
+
 @_pytest.mark.asyncio
-async def test_serverprocess_start_stdio_success(monkeypatch):
-    monkeypatch.setattr(_pm, "stdio_client", lambda params: _AsyncCM(("r", "w")))
+async def test_a_stdio_server_starts_through_the_spawner_as_its_owner(monkeypatch):
+    from steerholm.models import Owner
+    calls = []
+    monkeypatch.setattr(_pm, "_launcher", _fake_launch(calls))
+    monkeypatch.setattr(_pm, "socket_transport", lambda stream: _AsyncCM(("r", "w")))
     session = _session_mock(tools=[_MM()])
     monkeypatch.setattr(_pm, "ClientSession", lambda r, w: _AsyncCM(session))
-    proc = _pm.ServerProcess(_Server(name="x", command="echo hi", server_type=_ST.stdio))
+    owner = Owner(id="S-1-5-21-1-2-3-1001" if os.name == "nt" else "uid:1001", name="u")
+    proc = _pm.ServerProcess(_Server(name="x", command="tool --flag", server_type=_ST.stdio,
+                                     env={"TOKEN": "own"}, owner=owner), spawner="/spawner")
     await proc.start()
+    assert calls == [("/spawner", owner.id if os.name == "nt" else 1001,
+                      ["tool", "--flag"], {"TOKEN": "own"})]
     assert proc.session is session
     assert proc.started_at is not None and len(proc.tools) == 1
 
 
 @_pytest.mark.asyncio
-async def test_a_stdio_server_gets_the_accounts_variables_then_its_own(monkeypatch, tmp_path):
-    # Read from the account at the start, not the daemon's environment; the
-    # command is found on that PATH.
-    tool = tmp_path / ("tool.exe" if os.name == "nt" else "tool")
-    tool.write_text("")
-    tool.chmod(0o755)
-
-    async def fresh():
-        return {"PATH": str(tmp_path), "HOME": "/home/u", "TOKEN": "account"}
-
-    captured = {}
-
-    def fake_stdio_client(params):
-        captured["params"] = params
-        return _AsyncCM(("r", "w"))
-
-    monkeypatch.setattr(_pm, "account_env", fresh)
-    monkeypatch.setattr(_pm, "stdio_client", fake_stdio_client)
-    monkeypatch.setattr(_pm, "ClientSession", lambda r, w: _AsyncCM(_session_mock()))
-    proc = _pm.ServerProcess(_Server(name="x", command="tool --flag", server_type=_ST.stdio,
-                                     env={"TOKEN": "own"}))
-    await proc.start()
-    params = captured["params"]
-    assert params.env == {"PATH": str(tmp_path), "HOME": "/home/u", "TOKEN": "own"}
-    assert Path(params.command).resolve() == tool.resolve() and params.args == ["--flag"]
-
-
-@_pytest.mark.asyncio
-async def test_a_server_whose_environment_cannot_be_read_fails_to_start(monkeypatch):
-    async def broken():
-        raise _accountenv.AccountEnvError("Your login shell (/bin/x) did not finish")
-
-    monkeypatch.setattr(_pm, "account_env", broken)
+async def test_without_a_spawner_a_stdio_server_does_not_start():
     proc = _pm.ServerProcess(_Server(name="x", command="tool", server_type=_ST.stdio))
-    with _pytest.raises(_accountenv.AccountEnvError, match="login shell"):
+    with _pytest.raises(RuntimeError, match="No spawner"):
         await proc.start()
 
 

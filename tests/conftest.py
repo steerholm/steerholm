@@ -97,6 +97,14 @@ def _private_admin_channel(monkeypatch):
     yield
     shutil.rmtree(directory, ignore_errors=True)
 
+@pytest.fixture(autouse=True)
+def _private_update_cache(monkeypatch, tmp_path):
+    """The update check's cache in a folder of the test's own, never the real
+    user's: a stale "newer release" left there shows up in other tests."""
+    import steerholm.main as main
+    monkeypatch.setattr(main, "_update_cache_path", lambda: tmp_path / "update-check.json")
+
+
 from mcp.server import Server as MCPServer
 from mcp.server.lowlevel.server import request_ctx
 from mcp.shared.context import RequestContext

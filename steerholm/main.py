@@ -1,6 +1,7 @@
 import typer
 import asyncio
 import os
+import sys
 from pathlib import Path
 from typing import List, NoReturn, Optional
 from rich.console import Console
@@ -8,7 +9,6 @@ from rich.markup import escape
 from rich.table import Table
 from . import __version__, admin
 from .childenv import child_env
-from .config import ConfigManager, EX_CONFIG, UnusableStateError
 from .files import write_atomic
 from .models import ServerType
 from .updater import UpdateError, run_update_installer, update_binary
@@ -19,7 +19,6 @@ app = typer.Typer(
 )
 console = Console()
 err_console = Console(stderr=True)
-config_manager = ConfigManager()
 
 # How often the "update available" check refreshes over the network.
 _UPDATE_CHECK_INTERVAL = 86400  # 24h
@@ -42,33 +41,25 @@ def _root(
     """Register a best-effort 'update available' hint after interactive commands."""
     if ctx.resilient_parsing:  # shell completion
         return
-    # Exempt: the commands that read no stored data — `update`, `version`, and
-    # `stop` and `status`, which is how you diagnose a daemon that will not come
-    # up — and `serve`, the daemon, which upgrades the data before it checks it.
-    # `spawner` reads no stored data at all.
-    #
-    # `start` is let through only when the data is behind, because the daemon it
-    # starts upgrades it. Against data it cannot fix (newer than this build, or
-    # an unreadable config.json) it is refused: `systemctl start` returns as
-    # soon as a Type=simple unit forks, so it would report "Daemon started."
-    # while the daemon was already exiting.
-    command = ctx.invoked_subcommand
-    if command not in ("update", "version", "stop", "status", "serve", "spawner") \
-            and not (command == "start" and _state_is_behind()):
-        try:
-            config_manager.verify_schema()
-            config_manager.verify_loaded()
-        except UnusableStateError as e:
-            err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
-            raise typer.Exit(code=1)
+    # The CLI reads no stored data: a daemon that cannot use it says why, to
+    # every command (gateway.run_daemon).
     if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner"):
         return
     ctx.call_on_close(_maybe_notify_update)
 
 
-def _update_cache_path():
-    from . import config
-    return config.CONFIG_DIR / "update-check.json"
+def _update_cache_path() -> Path:
+    return _user_cache_dir() / "update-check.json"
+
+
+def _user_cache_dir() -> Path:
+    """Per user: the CLI runs as whoever types, and in the system install the
+    stored data is the daemon's alone. The OS's cache folder for the user."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "steerholm"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "Steerholm"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "steerholm"
 
 
 def _maybe_notify_update() -> None:
@@ -499,14 +490,7 @@ def serve(
     serve_port = port or DEFAULT_PORT
 
     sys.stderr.write(f"Starting Steerholm daemon (http://{serve_host}:{serve_port}/mcp)...\n")
-    try:
-        asyncio.run(run_daemon(serve_host, serve_port))
-    except UnusableStateError as e:
-        # Diagnosable, not a crash: stored data that could not be upgraded or
-        # read. The systemd unit runs this, and EX_CONFIG is the code it is
-        # told not to restart on, so this reports once instead of looping.
-        err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
-        raise typer.Exit(code=EX_CONFIG)
+    asyncio.run(run_daemon(serve_host, serve_port))
 
 
 @app.command("spawner", hidden=True)
@@ -616,18 +600,6 @@ def start():
     console.print("[bold green]Daemon started.[/bold green]")
 
 
-def _state_is_behind() -> bool:
-    """Whether the on-disk state is older than this build understands."""
-    from . import migrations
-    from .config import CONFIG_DIR
-
-    try:
-        return migrations.resolve_version(
-            migrations.MigrationStore(CONFIG_DIR)) < migrations.CURRENT_VERSION
-    except migrations.store.StateError:
-        return True     # unreadable; the daemon's upgrade will say why
-
-
 @app.command()
 def stop():
     """Stop the Steerholm daemon via the platform service manager."""
@@ -678,6 +650,22 @@ def status():
     """Check if the Steerholm daemon is running."""
     import subprocess
     import sys
+
+    # The daemon itself first: it can be running and unable to use its stored
+    # data, which it says, and the service manager would call "active".
+    try:
+        admin.request("ping")
+        console.print("[bold green]Daemon is running.[/bold green]")
+        return
+    except admin.AdminError as e:
+        if str(e) == admin.NOT_ALLOWED:          # about the caller, not the daemon
+            err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
+        else:
+            err_console.print(f"[bold red]The daemon is running but cannot serve:[/bold red] "
+                              f"{escape(str(e))}")
+        raise typer.Exit(code=1)
+    except admin.DaemonNotRunning:
+        pass
 
     if sys.platform == "linux":
         result = subprocess.run(

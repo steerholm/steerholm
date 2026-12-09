@@ -33,8 +33,10 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
   instead of watching the log files.
 - The daemon upgrades the stored data when a new version first starts, instead
   of the installer doing it, so an update arriving any other way upgrades it the
-  same way. If the upgrade fails, the daemon stops with the reason in its log,
-  and the installer shows the end of that log.
+  same way. If the upgrade fails — or `config.json` cannot be loaded — the
+  daemon keeps running without serving agents, and every `holm` command,
+  `holm status` included, gives the reason; it no longer exits for the service
+  manager to restart.
 - The daemon reads `config.json` once, when it starts, and keeps it in memory;
   every change goes through it. A change that fails to save — a full disk —
   leaves the daemon's configuration as it was. Editing the file by hand while

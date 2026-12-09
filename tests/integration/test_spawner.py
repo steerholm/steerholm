@@ -1,8 +1,9 @@
 """The spawner and the socket transport, run as this account.
 
 Starting a server as another account needs root: tests/root covers that. Here
-the spawner starts servers as the account running the tests, which exercises
-everything else — the request, the socket handed back, MCP over it, stopping.
+the spawner runs unprivileged, as the daemon's own does under `holm serve`, and
+starts servers as the account running the tests: the request, the socket
+handed back, MCP over it, stopping.
 """
 import json
 import os
@@ -47,11 +48,7 @@ def _gone(pid: int, within: float = 10.0) -> bool:
 
 
 @pytest.fixture
-def spawner_socket(monkeypatch):
-    """A spawner serving this account, which may start servers as itself."""
-    me = pwd.getpwuid(os.getuid())
-    monkeypatch.setattr(spawner, "check_owner", lambda uid, daemon_uid: me)
-    monkeypatch.setattr(spawner, "run_as", lambda account: {})
+def spawner_socket():
     return _short_socket_path()
 
 
@@ -62,7 +59,7 @@ def _short_socket_path() -> str:
 
 
 async def _serving(path: str, daemon_uid: int, tg) -> None:
-    tg.start_soon(spawner.run_spawner, path, daemon_uid)
+    tg.start_soon(lambda: spawner.run_spawner(path, daemon_uid, handle_signals=False))
     for _ in range(100):
         if os.path.exists(path):
             return
@@ -117,9 +114,7 @@ async def test_a_server_that_does_not_exit_is_ended_with_what_it_started(spawner
 async def test_a_spawner_stopped_by_its_service_manager_ends_its_servers(tmp_path):
     # Its own process here, to be sent SIGTERM as systemd or launchd would.
     path = _short_socket_path()
-    script = ("import os, pwd, anyio; from steerholm import spawner; "
-              "me = pwd.getpwuid(os.getuid()); "
-              "spawner.check_owner = lambda uid, daemon_uid: me; spawner.run_as = lambda a: {}; "
+    script = ("import os, anyio; from steerholm import spawner; "
               f"anyio.run(spawner.run_spawner, {path!r}, os.getuid())")
     process = subprocess.Popen([sys.executable, "-c", script])
     try:
@@ -147,8 +142,8 @@ async def test_the_spawners_refusal_reaches_the_daemon(monkeypatch):
     path = _short_socket_path()
     async with anyio.create_task_group() as tg:
         await _serving(path, os.getuid(), tg)
-        # Its own limits, not this test's stand-in: root is refused.
-        with pytest.raises(spawner.SpawnerError, match="never starts a server as root"):
+        # Unprivileged, it starts servers only as its own account.
+        with pytest.raises(spawner.SpawnerError, match="can start servers only as"):
             async with spawner.launch(path, 0, ["true"], {}):
                 pass
         tg.cancel_scope.cancel()
@@ -195,13 +190,21 @@ async def test_a_malformed_request_is_answered_with_what_is_wrong(request_line, 
             answer = json.loads(await control.receive())
         assert answer["ok"] is False and problem in answer["error"]
         # And it keeps serving.
-        with pytest.raises(spawner.SpawnerError, match="root"):
+        with pytest.raises(spawner.SpawnerError, match="can start servers only as"):
             async with spawner.launch(path, 0, ["true"], {}):
                 pass
         tg.cancel_scope.cancel()
 
 
-def test_the_spawners_limits():
+def test_unprivileged_it_starts_servers_only_as_its_own_account():
+    me = os.getuid()
+    assert spawner.check_owner(me, me).pw_uid == me
+    with pytest.raises(ValueError, match="can start servers only as"):
+        spawner.check_owner(me + 1, me)
+
+
+def test_the_privileged_spawners_limits(monkeypatch):
+    monkeypatch.setattr(spawner.os, "geteuid", lambda: 0)     # as root
     me = os.getuid()
     with pytest.raises(ValueError, match="root"):
         spawner.check_owner(0, me)
@@ -211,6 +214,39 @@ def test_the_spawners_limits():
         spawner.check_owner(1, me)
     with pytest.raises(ValueError, match="no account"):
         spawner.check_owner(3_999_999, me)
+
+
+
+
+@pytest.mark.asyncio
+async def test_a_server_gets_its_owners_variables_then_its_own(spawner_socket, tmp_path):
+    # Read from the account when it starts, then --env, which wins.
+    import json
+    whoami = Path(__file__).resolve().parents[1] / "root" / "whoami_server.py"
+    async with anyio.create_task_group() as tg:
+        await _serving(spawner_socket, os.getuid(), tg)
+        proc = ServerProcess(_server(_python(str(whoami)), STEERVAL="own", HOME="/elsewhere"),
+                             spawner=spawner_socket)
+        await proc.start()
+        env = json.loads((await proc.call_tool("whoami", {})).content[0].text)["env"]
+        await proc.stop()
+        tg.cancel_scope.cancel()
+    assert env["STEERVAL"] == "own" and env["HOME"] == "/elsewhere"
+    assert env.get("PATH")
+    assert "PYTEST_CURRENT_TEST" not in env          # nothing of the daemon's own
+
+
+@pytest.mark.asyncio
+async def test_an_owner_whose_environment_cannot_be_read_is_refused(spawner_socket, monkeypatch):
+    async def broken(account=None):
+        raise spawner.AccountEnvError("Your login shell (/bin/x) did not finish")
+    monkeypatch.setattr(spawner, "account_env", broken)
+    async with anyio.create_task_group() as tg:
+        await _serving(spawner_socket, os.getuid(), tg)
+        with pytest.raises(spawner.SpawnerError, match="login shell"):
+            async with spawner.launch(spawner_socket, os.getuid(), ["true"], {}):
+                pass
+        tg.cancel_scope.cancel()
 
 
 def test_a_server_without_an_owner_is_not_started():

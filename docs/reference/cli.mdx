@@ -422,7 +422,9 @@ holm stop
 
 ### holm status
 
-Check whether the daemon is currently running.
+Check whether the daemon is running. If it is running but can't use its stored
+data — from a newer version of Steerholm, or a `config.json` it can't load — it
+says why and exits with 1.
 
 ```bash
 holm status

@@ -317,10 +317,6 @@ Type=simple
 ExecStart=${HOLM_BIN} serve
 Restart=on-failure
 RestartSec=5
-# 78 is EX_CONFIG: the daemon refusing a state whose schema it cannot read.
-# Restarting cannot fix that, and without this it would retry every RestartSec
-# forever. See entry_holmd.py.
-RestartPreventExitStatus=78
 
 [Install]
 WantedBy=default.target

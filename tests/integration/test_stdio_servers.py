@@ -1,15 +1,31 @@
-"""Real stdio servers, started and stopped by ServerProcess."""
+"""Real stdio servers, started and stopped by ServerProcess, through the spawner
+of a daemon run as this account (as `holm serve` runs)."""
+import asyncio
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 
-from steerholm.models import Server
-from steerholm.process_manager import ServerProcess
+from steerholm.admin import own_identity
+from steerholm.models import Owner, Server
+from steerholm.process_manager import ServerProcess, SteerholmDaemon
 
 DOWNSTREAM = Path(__file__).resolve().parents[1] / "smoke" / "downstream_server.py"
+
+
+@pytest_asyncio.fixture
+async def spawner():
+    daemon = SteerholmDaemon()
+    await daemon.open_spawner()
+    yield daemon.spawner
+    await daemon.close_spawner()
+
+
+def _mine(**fields) -> "Server":
+    return Server(owner=Owner(id=own_identity(), name="me"), **fields)
 
 
 def _command(*args) -> str:
@@ -42,8 +58,9 @@ def _gone(pid: int, within: float = 10.0) -> bool:
 
 
 @pytest.mark.asyncio
-async def test_a_real_stdio_server_answers():
-    proc = ServerProcess(Server(name="downstream", command=_command(DOWNSTREAM.as_posix())))
+async def test_a_real_stdio_server_answers(spawner):
+    proc = ServerProcess(_mine(name="downstream", command=_command(DOWNSTREAM.as_posix())),
+                         spawner=spawner)
     await proc.start()
     try:
         assert {t.name for t in proc.tools} >= {"echo", "add"}
@@ -55,7 +72,7 @@ async def test_a_real_stdio_server_answers():
 
 
 @pytest.mark.asyncio
-async def test_a_server_that_does_not_exit_when_asked_is_ended_with_what_it_started(tmp_path):
+async def test_a_server_that_does_not_exit_when_asked_is_ended_with_what_it_started(spawner, tmp_path):
     # MCP stops a stdio server by closing its stdin; one that exits then cleans
     # up after itself. One that keeps running is ended, and with it everything it
     # started (an `npx` server is node under npm). This one starts a child,
@@ -66,12 +83,13 @@ async def test_a_server_that_does_not_exit_when_asked_is_ended_with_what_it_star
               "open(os.environ['CHILD_PID_FILE'], 'w').write(str(c.pid)); "
               f"runpy.run_path({DOWNSTREAM.as_posix()!r}, run_name='__main__'); "
               "time.sleep(60)")
-    proc = ServerProcess(Server(name="parent", command=_command("-c", repr(script)),
-                                env={"CHILD_PID_FILE": str(pid_file)}))
+    proc = ServerProcess(_mine(name="parent", command=_command("-c", repr(script)),
+                                env={"CHILD_PID_FILE": str(pid_file)}), spawner=spawner)
     await proc.start()
     child = int(pid_file.read_text())
     assert _alive(child)
 
     await proc.stop()
 
-    assert _gone(child), "the server's own child process is still running"
+    # Off the event loop: the daemon's own spawner ends the server on it.
+    assert await asyncio.to_thread(_gone, child), "the server's own child process is still running"

@@ -112,6 +112,9 @@ jobs:
           # 14 characters at most, or `net user` stops to ask about old Windows.
           $password = "S-" + [guid]::NewGuid().ToString("N").Substring(0, 9) + "!a"
           net user steerholmowner $password /add
+          # For the run as this ordinary account below; masked in the log.
+          echo "::add-mask::$password"
+          "OWNER_PASSWORD=$password" >> $env:GITHUB_ENV
       # Tests run as SYSTEM through a one-off scheduled task, as the spawner
       # runs; the task's output is shown here.
       - name: Spawner as SYSTEM
@@ -136,6 +139,38 @@ jobs:
           if (Test-Path root.log) { Get-Content root.log }
           if (-not (Test-Path root.exit)) { throw "The SYSTEM test run did not finish." }
           exit [int](Get-Content root.exit).Trim()
+      # The daemon's own spawner as an ordinary account — not an administrator,
+      # not elevated — as `holm serve` runs for most people: the runner's own
+      # account is an elevated administrator, so the regular Windows job cannot
+      # show it. A scheduled task with the account's password runs it.
+      - name: Spawner as an ordinary account
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $py = (Get-Command python).Source
+          $dir = (Get-Location).Path
+          $out = "C:\Users\Public\steerholm-ordinary"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          icacls $out /grant "steerholmowner:(OI)(CI)F" /Q | Out-Null
+          # The checkout holds the code it imports (an editable install).
+          icacls $dir /grant "steerholmowner:(OI)(CI)RX" /T /Q | Out-Null
+          # A task that runs as an account needs it to have the batch logon right.
+          python -c "import win32security as s; p = s.LsaOpenPolicy(None, s.POLICY_ALL_ACCESS); s.LsaAddAccountRights(p, s.LookupAccountName(None, 'steerholmowner')[0], ['SeBatchLogonRight'])"
+          $lines = @(
+            '@echo off',
+            "cd /d `"$dir`"",
+            'set STEERHOLM_NO_UPDATE_CHECK=1',
+            "`"$py`" -m pytest tests/integration/test_spawner_win.py -p no:cacheprovider -q > `"$out\ordinary.log`" 2>&1",
+            "echo %errorlevel% > `"$out\ordinary.exit`""
+          )
+          Set-Content -Path "$out\run-ordinary.cmd" -Value $lines -Encoding ascii
+          schtasks /create /tn steerholm-ordinary /ru steerholmowner /rp $env:OWNER_PASSWORD /rl LIMITED /sc once /st 23:59 /tr "`"$out\run-ordinary.cmd`"" /f
+          schtasks /run /tn steerholm-ordinary
+          $deadline = (Get-Date).AddMinutes(10)
+          while (-not (Test-Path "$out\ordinary.exit") -and (Get-Date) -lt $deadline) { Start-Sleep 2 }
+          if (Test-Path "$out\ordinary.log") { Get-Content "$out\ordinary.log" }
+          if (-not (Test-Path "$out\ordinary.exit")) { throw "The ordinary-account test run did not finish." }
+          exit [int](Get-Content "$out\ordinary.exit").Trim()
       - uses: actions/upload-artifact@v4
         if: always()
         with:

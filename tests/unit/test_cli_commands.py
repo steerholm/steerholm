@@ -20,7 +20,6 @@ def cli(config_manager, monkeypatch):
     in-process gateway; the HTTP side of the daemon is reported down (no network)
     so command output is deterministic."""
     from conftest import in_process_admin, make_gateway
-    monkeypatch.setattr(m, "config_manager", config_manager)
     monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
     monkeypatch.setattr(m.admin, "request", in_process_admin(make_gateway(config_manager)))
     return config_manager
@@ -669,7 +668,7 @@ def test_root_callback_branches():
 def test_notify_update_falls_back_to_cache_on_fetch_error(tmp_path, monkeypatch):
     from steerholm import config
     monkeypatch.delenv("STEERHOLM_NO_UPDATE_CHECK", raising=False)
-    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(m, "_update_cache_path", lambda: tmp_path / "update-check.json")
     (tmp_path / "update-check.json").write_text(json.dumps({"checked_at": 0, "latest": "9.9.9"}))
     monkeypatch.setattr("steerholm.updater.fetch_latest_tag",
                         MagicMock(side_effect=OSError("offline")))
@@ -1230,160 +1229,24 @@ def test_remove_server_silent_when_no_grants(cli, monkeypatch):
     assert "Also revoked" not in result.output
 
 
-def test_a_command_refuses_against_unmigrated_state(cli):
+def test_serve_upgrades_data_that_is_behind_then_serves(cli, monkeypatch):
     import json
-    import steerholm.config as _c
-    from steerholm.migrations import MigrationStore
-
-    _c.CONFIG_FILE.write_text(json.dumps({"servers": {}, "agents": {}}))
-    MigrationStore(_c.CONFIG_DIR).version_file.unlink()
-
-    result = runner.invoke(app, ["list", "servers"])
-
-    assert result.exit_code == 1
-    assert "schema" in " ".join(result.output.split())
-
-
-def test_service_commands_are_not_schema_gated(cli):
-    # install.sh's failure message tells the user to run `holm stop`, and
-    # stop/status read no versioned state. `start` IS gated — see the test below.
-    import json
-    import steerholm.config as _c
-    from steerholm.migrations import MigrationStore
-
-    _c.CONFIG_FILE.write_text(json.dumps({"servers": {}, "agents": {}}))
-    MigrationStore(_c.CONFIG_DIR).version_file.unlink()
-
-    for command in ("stop", "status"):
-        result = runner.invoke(app, [command])
-        assert "schema" not in " ".join(result.output.split()).lower(), command
-
-
-def _serve_must_not_start(monkeypatch):
-    """Make `holm serve` fail fast if the refusal regresses.
-
-    These tests invoke the real command. If the gate stopped refusing, serve
-    would start a daemon and block forever — a regression would hang the suite
-    rather than fail it.
-    """
-    def started(*a, **k):
-        raise AssertionError("holm serve started against state it should refuse")
-    monkeypatch.setattr("steerholm.gateway.SteerholmGateway.serve", started)
-
-class TestSchemaGateExitCodes:
-    """`serve` is run by the service manager; everything else by a person."""
-
-    def _behind(self):
-        import json
-        import steerholm.config as _c
-        from steerholm.migrations import MigrationStore
-        MigrationStore(_c.CONFIG_DIR).version_file.unlink()
-        _c.CONFIG_FILE.write_text(json.dumps({"servers": {}, "agents": {}}))
-
-    def test_serve_exits_with_the_code_the_unit_will_not_restart_on(self, cli, monkeypatch):
-        # ExecStart=holm serve, Restart=on-failure, RestartSec=5. Exiting 1 here
-        # loops every five seconds forever; data the daemon cannot upgrade —
-        # here, from a newer build — is not fixed by restarting.
-        import steerholm.config as _c
-        from steerholm import migrations
-        from steerholm.config import EX_CONFIG
-
-        migrations.MigrationStore(_c.CONFIG_DIR).version = migrations.CURRENT_VERSION + 1
-        _serve_must_not_start(monkeypatch)
-        result = runner.invoke(app, ["serve"])
-
-        assert result.exit_code == EX_CONFIG == 78
-        assert "Could not upgrade the stored data" in " ".join(result.output.split())
-
-    def test_serve_upgrades_data_that_is_behind_then_serves(self, cli, monkeypatch):
-        import steerholm.config as _c
-        from steerholm import migrations
-
-        self._behind()
-        served = []
-
-        async def serve(gateway, host, port):
-            served.append(migrations.resolve_version(migrations.MigrationStore(_c.CONFIG_DIR)))
-
-        monkeypatch.setattr("steerholm.gateway.SteerholmGateway.serve", serve)
-        result = runner.invoke(app, ["serve"])
-
-        assert result.exit_code == 0, result.output
-        assert served == [migrations.CURRENT_VERSION]   # upgraded before it served
-
-    def test_an_ordinary_command_still_exits_one(self, cli):
-        self._behind()
-        result = runner.invoke(app, ["list", "agents"])
-        assert result.exit_code == 1
-
-
-def test_start_is_let_through_when_the_data_is_behind(cli, monkeypatch):
-    # The daemon it starts upgrades the data, so refusing would leave no way on.
-    import json
-    import subprocess
-    import steerholm.config as _c
-    from steerholm.migrations import MigrationStore
-
-    MigrationStore(_c.CONFIG_DIR).version_file.unlink()
-    _c.CONFIG_FILE.write_text(json.dumps({"servers": {}, "agents": {}}))
-    started = []
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: started.append(a[0]) or
-                        subprocess.CompletedProcess(a[0], 0, "", ""))
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: True)
-
-    result = runner.invoke(app, ["start"])
-
-    assert "schema v0" not in result.output
-    assert started                                   # the service manager was asked
-
-
-def test_start_is_refused_against_data_it_cannot_fix(cli):
-    # `systemctl start` returns as soon as a Type=simple unit forks, so against
-    # data from a newer build it would print "Daemon started." while the daemon
-    # was already exiting.
     import steerholm.config as _c
     from steerholm import migrations
 
-    migrations.MigrationStore(_c.CONFIG_DIR).version = migrations.CURRENT_VERSION + 1
-    result = runner.invoke(app, ["start"])
+    migrations.MigrationStore(_c.CONFIG_DIR).version_file.unlink()
+    _c.CONFIG_FILE.write_text(json.dumps({"servers": {}, "agents": {}}))
+    served = []
 
-    assert result.exit_code == 1
-    assert "Daemon started" not in result.output
-    assert "Upgrade Steerholm" in result.output
+    async def serve(gateway, host, port):
+        served.append(migrations.resolve_version(migrations.MigrationStore(_c.CONFIG_DIR)))
 
+    monkeypatch.setattr("steerholm.gateway.SteerholmGateway.serve", serve)
+    result = runner.invoke(app, ["serve"])
 
-class TestServiceUnitMatchesTheCode:
-    """The unit file and the exit code are coupled only by two literals.
+    assert result.exit_code == 0, result.output
+    assert served == [migrations.CURRENT_VERSION]   # upgraded before it served
 
-    That coupling is what went wrong once already: the fix for the restart loop
-    was applied to `entry_holmd.py` while the systemd unit runs `holm serve`, so
-    the path that actually loops was untouched for several rounds. Nothing
-    executes a unit file in tests, so assert the wiring directly.
-    """
-
-    def _unit(self):
-        from pathlib import Path
-        return Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
-
-    def test_the_unit_does_not_restart_on_the_code_the_daemon_exits(self):
-        from steerholm.config import EX_CONFIG
-
-        text = self._unit().read_text()
-        assert f"RestartPreventExitStatus={EX_CONFIG}" in text, (
-            "the unit restarts on the very code a schema mismatch exits with")
-
-    def test_whatever_the_unit_launches_exits_that_code(self):
-        # ExecStart names a command; that command must be the one proven to exit
-        # EX_CONFIG. `holm serve` is covered by TestSchemaGateExitCodes; the
-        # `holmd` entry point is covered by entry_holmd.py's own handler.
-        import re
-
-        text = self._unit().read_text()
-        exec_start = re.search(r"^ExecStart=(.+)$", text, re.M)
-        assert exec_start, "no ExecStart in the unit"
-        launched = exec_start.group(1).strip()
-        assert launched.endswith(" serve") or launched.endswith("holmd"), (
-            f"ExecStart runs {launched!r}, which no test covers for EX_CONFIG")
 
 class TestInstallersInvokeRealCommands:
     """The installers name CLI subcommands as strings in two other languages.
@@ -1757,41 +1620,6 @@ def test_windows_installer_ends_an_old_updater(tmp_path):
                             env=env, capture_output=True, text=True, timeout=120)
     assert "UPDATER-CARRIED-ON" not in parent.stdout, parent.stdout + parent.stderr
     assert parent.returncode != 0
-
-
-class TestAnUnloadableConfigAtTheCli:
-    """Through the real commands, since the gate is where a user meets it."""
-
-    def _break(self):
-        import json
-        import steerholm.config as _c
-        data = json.loads(_c.CONFIG_FILE.read_text()) if _c.CONFIG_FILE.exists() else {}
-        data["serverz"] = {}
-        _c.CONFIG_FILE.write_text(json.dumps(data))
-        m.config_manager.reload()
-
-    def test_a_writing_command_refuses_and_names_the_key(self, cli):
-        import steerholm.config as _c
-        runner.invoke(app, ["add", "server", "git", "--command", "echo"])
-        self._break()
-        before = _c.CONFIG_FILE.read_bytes()
-
-        result = runner.invoke(app, ["add", "server", "fs", "--command", "echo"])
-
-        assert result.exit_code == 1
-        assert "serverz" in " ".join(result.output.split())
-        assert _c.CONFIG_FILE.read_bytes() == before
-
-    def test_recovery_commands_still_run(self, cli):
-        # Refusing at import would have taken these down with everything else.
-        self._break()
-        assert runner.invoke(app, ["version"]).exit_code == 0
-
-    def test_serve_exits_the_code_the_unit_will_not_restart_on(self, cli, monkeypatch):
-        from steerholm.config import EX_CONFIG
-        self._break()
-        _serve_must_not_start(monkeypatch)
-        assert runner.invoke(app, ["serve"]).exit_code == EX_CONFIG
 
 
 def test_add_server_with_the_daemon_stopped_changes_nothing(cli, daemon_down):

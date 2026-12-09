@@ -2,17 +2,17 @@ import asyncio
 import contextlib
 import logging
 import os
+import secrets
 import shlex
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 import anyio
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from .accountenv import account_env
 from .sockettransport import socket_transport
 from .models import Server, ServerType
 
@@ -44,9 +44,7 @@ class ServerProcess:
 
     def __init__(self, server: Server, spawner: Optional[str] = None):
         self.server_config = server
-        # The spawner's socket, when a stdio server runs as its owner through it
-        # (the system install); without one the SDK starts it here.
-        self._spawner = spawner
+        self._spawner = spawner             # where a stdio server is started: SteerholmDaemon
         self.session: Optional[ClientSession] = None
         self._session_lock = anyio.Lock()
         self.tools: List = []               # cached tool list from the last start
@@ -97,29 +95,14 @@ class ServerProcess:
                     raise ValueError(
                         f"Invalid empty command for {self.server_config.name}"
                     )
-                if self._spawner:
-                    # Loaded only here: an install that does not use the
-                    # spawner never loads it (on Windows, LSA and pywin32).
-                    if os.name == "nt":
-                        from .spawner_win import launch
-                    else:
-                        from .spawner import launch
-                    async with launch(self._spawner, self._owner_id(), parts,
-                                      self.server_config.env) as stream:
-                        async with socket_transport(stream) as (read, write):
-                            await self._serve_session(read, write)
-                    return
-                # The account's variables as they are now, then the server's own.
-                env = {**await account_env(), **self.server_config.env}
-                params = StdioServerParameters(
-                    # Found on that PATH. Windows needs it found here: a bare
-                    # `npx` is `npx.cmd`, and the SDK looks on the daemon's PATH.
-                    command=shutil.which(parts[0], path=env.get("PATH")) or parts[0],
-                    args=parts[1:],
-                    env=env,
-                )
-                async with stdio_client(params) as (read, write):
-                    await self._serve_session(read, write)
+                if not self._spawner:
+                    raise RuntimeError("No spawner to start the server with.")
+                # Always through a spawner, which starts it as its owner and
+                # hands back its stdin and stdout.
+                async with _launcher()(self._spawner, self._owner_id(), parts,
+                                       self.server_config.env) as stream:
+                    async with socket_transport(stream) as (read, write):
+                        await self._serve_session(read, write)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -180,11 +163,73 @@ class ServerProcess:
             return await self.session.call_tool(name, arguments)
 
 
+def _launcher():
+    # Loaded when a server starts, not with this module: on Windows it brings
+    # in LSA and pywin32.
+    if os.name == "nt":
+        from .spawner_win import launch
+    else:
+        from .spawner import launch
+    return launch
+
+
 class SteerholmDaemon:
-    def __init__(self, spawner: Optional[str] = None):
-        self.spawner = spawner              # see ServerProcess
+    def __init__(self):
+        # Every stdio server is started through a spawner (open_spawner).
+        self.spawner: Optional[str] = None
+        self._own_spawner = None
         self.shared_processes: Dict[str, ServerProcess] = {}
         self.server_health: Dict[str, ServerHealth] = {}
+
+    async def open_spawner(self) -> None:
+        """Choose the spawner, by who the daemon runs as.
+
+        As a system account — the system install's service — the privileged
+        spawner, at its fixed place: such an account must never run a server
+        itself, so there is no fallback; servers fail if it is not answering.
+        As a person — `holm serve`, a container, CI — a spawner of its own, in
+        this process, which can start servers only as that person."""
+        from .config import is_service_account, own_identity
+        me = own_identity()
+        if is_service_account(me):
+            if os.name == "nt":
+                from .spawner_win import DEFAULT_PIPE as address
+            else:
+                from .spawner import DEFAULT_SOCKET as address
+            self.spawner = address
+            return
+        if os.name == "nt":
+            from .spawner_win import WindowsSpawner
+            pipe = rf"\\.\pipe\steerholm-spawner-{os.getpid()}-{secrets.token_hex(4)}"
+            self._own_spawner = WindowsSpawner(me, pipe).start()
+            self.spawner = pipe
+            return
+        from .spawner import run_spawner
+        # Short: macOS caps a Unix socket path at 104 bytes.
+        path = os.path.join(tempfile.mkdtemp(prefix="holm", dir="/tmp"), "spawner.sock")
+        self._own_spawner = asyncio.create_task(
+            run_spawner(path, os.getuid(), handle_signals=False))
+        for _ in range(200):
+            if os.path.exists(path) or self._own_spawner.done():
+                break
+            await asyncio.sleep(0.01)
+        if not os.path.exists(path):
+            await self.close_spawner()
+            raise RuntimeError("The daemon's own spawner did not start.")
+        self.spawner = path
+
+    async def close_spawner(self) -> None:
+        """End the daemon's own spawner, if it has one."""
+        own, self._own_spawner = self._own_spawner, None
+        if own is None:
+            return
+        if os.name == "nt":
+            await asyncio.to_thread(own.close)
+            return
+        own.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await own
+        shutil.rmtree(os.path.dirname(self.spawner), ignore_errors=True)
 
     async def start_shared_server(self, server: Server):
         proc = ServerProcess(server, spawner=self.spawner)

@@ -219,7 +219,7 @@ def test_update_check_is_throttled(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
 
     monkeypatch.delenv("STEERHOLM_NO_UPDATE_CHECK", raising=False)
-    monkeypatch.setattr(config, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(m, "_update_cache_path", lambda: tmp_path / "update-check.json")
     (tmp_path / "update-check.json").write_text(
         json.dumps({"checked_at": time.time(), "latest": __version__})
     )
@@ -251,3 +251,42 @@ def test_update_check_disabled_by_env(tmp_path, monkeypatch):
     m._maybe_notify_update()
 
     assert not mock_console.print.called
+
+
+def test_the_update_check_is_cached_per_user(monkeypatch, tmp_path):
+    # Not in the state directory: in the system install that is the daemon's alone.
+    import sys
+    import steerholm.main as m
+    from steerholm import config
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
+    directory = m._user_cache_dir()
+    assert directory != config.CONFIG_DIR and config.CONFIG_DIR not in directory.parents
+    expected = {"win32": tmp_path / "local" / "steerholm",
+                "darwin": tmp_path / "home" / "Library" / "Caches" / "Steerholm"}
+    assert directory == expected.get(sys.platform, tmp_path / "cache" / "steerholm")
+
+
+@pytest.mark.asyncio
+async def test_a_daemon_run_as_a_person_has_a_spawner_of_its_own(monkeypatch):
+    from steerholm import process_manager, spawner
+    daemon = process_manager.SteerholmDaemon()
+    await daemon.open_spawner()
+    try:
+        assert daemon.spawner not in (getattr(spawner, "DEFAULT_SOCKET", None),
+                                      r"\\.\pipe\steerholm-spawner")
+    finally:
+        await daemon.close_spawner()
+
+
+@pytest.mark.asyncio
+async def test_a_daemon_run_as_a_system_account_uses_the_privileged_spawner(monkeypatch):
+    # And nothing else: such an account must never run a server itself.
+    from steerholm import config, process_manager, spawner
+    monkeypatch.setattr(config, "is_service_account", lambda identity: True)
+    daemon = process_manager.SteerholmDaemon()
+    await daemon.open_spawner()
+    expected = r"\\.\pipe\steerholm-spawner" if os.name == "nt" else spawner.DEFAULT_SOCKET
+    assert daemon.spawner == expected and daemon._own_spawner is None
+    await daemon.close_spawner()

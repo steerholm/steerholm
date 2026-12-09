@@ -35,14 +35,13 @@ from anyio.abc import SocketAttribute, UNIXSocketStream
 from pydantic import BaseModel, Field
 
 from .accountenv import AccountEnvError, account_env, run_as
+from .config import FIRST_USER_UID
 from .admin import _peer_uid
 
 logger = logging.getLogger("steerholm.spawner")
 
 DEFAULT_SOCKET = ("/var/run/steerholm/spawner.sock" if sys.platform == "darwin"
                   else "/run/steerholm/spawner.sock")
-# Below this, an account is the system's own, never a person's.
-FIRST_USER_UID = 500 if sys.platform == "darwin" else 1000
 # How long a server has to exit once its input has closed, then to end once it
 # is asked to: the MCP SDK's own figures.
 STOP_GRACE = 2.0
@@ -84,8 +83,18 @@ def owner_refusal(identity: str) -> Optional[str]:
 
 def check_owner(uid: int, daemon_uid: int) -> Any:
     """The account a server may be started as, or ValueError. The daemon is
-    trusted to name the owner; these limits hold whatever it asks."""
+    trusted to name the owner; these limits hold whatever it asks.
+
+    A spawner that is not root — the daemon's own, run as a person (`holm
+    serve`, a container) — can only start servers as that person."""
     import pwd
+    me = os.geteuid()
+    if me != 0:
+        if uid != me:
+            name = pwd.getpwuid(me).pw_name
+            raise ValueError(f"This Steerholm runs as {name}, so it can start servers only "
+                             f"as {name}.")
+        return pwd.getpwuid(uid)
     if uid == 0:
         raise ValueError("The spawner never starts a server as root.")
     if uid == daemon_uid:
@@ -100,8 +109,10 @@ def check_owner(uid: int, daemon_uid: int) -> Any:
 
 # ── the spawner (root) ──────────────────────────────────────────────
 
-async def run_spawner(socket_path: str, daemon_uid: int) -> None:
-    """Serve the daemon (the account `daemon_uid`) until stopped."""
+async def run_spawner(socket_path: str, daemon_uid: int, handle_signals: bool = True) -> None:
+    """Serve the daemon (the account `daemon_uid`) until stopped. As its own
+    process it stops on SIGTERM / SIGINT; inside the daemon (`handle_signals`
+    False) the daemon's own handling of them must stay in place."""
     path = Path(socket_path)
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
@@ -113,6 +124,8 @@ async def run_spawner(socket_path: str, daemon_uid: int) -> None:
     logger.info("Spawner listening on %s for uid %d", path, daemon_uid)
     async with listener, anyio.create_task_group() as tg:
         tg.start_soon(listener.serve, lambda stream: _connection(stream, daemon_uid))
+        if not handle_signals:
+            return
         # Stopped by its service manager: end the servers it started rather than
         # leave them running — each is in its own session, out of the spawner's
         # process group, which is all launchd ends.
@@ -171,7 +184,8 @@ async def _start(request: StartRequest, daemon_uid: int):
                 [shutil.which(command[0], path=env.get("PATH")) or command[0], *command[1:]],
                 stdin=server_end, stdout=server_end, env=env,
                 # Its own process group, so ending it reaches what it started.
-                start_new_session=True, **run_as(owner),
+                start_new_session=True,
+                **(run_as(owner) if owner.pw_uid != os.geteuid() else {}),
             )
         except BaseException:
             daemon_end.close()

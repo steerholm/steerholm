@@ -22,11 +22,8 @@ if os.name == "nt":
     import win32api
     import win32con
     import win32file
-    import win32profile
-    import win32security
 
     from steerholm import spawner_win
-    from steerholm.accountenv import account_env
     from steerholm.admin import own_identity
     from steerholm.models import Owner, Server
     from steerholm.process_manager import ServerProcess
@@ -38,28 +35,12 @@ DOWNSTREAM = Path(__file__).resolve().parents[1] / "smoke" / "downstream_server.
 PYTHON = Path(sys.executable).as_posix()
 
 
-class _OwnLogon:
-    """Stands in for an S4U logon, which needs SYSTEM: this account's own token,
-    as a restricted copy, which starting a process with needs no privilege."""
-
-    def __init__(self, name, domain):
-        own = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.MAXIMUM_ALLOWED)
-        self.token = win32security.CreateRestrictedToken(own, 0, None, None, None)
-        own.Close()
-        self.home = win32profile.GetUserProfileDirectory(self.token)
-        self.env = anyio.run(account_env)
-
-    def close(self):
-        self.token.Close()
-
-
 @pytest.fixture
-def spawner(monkeypatch):
-    me = own_identity()
-    monkeypatch.setattr(spawner_win, "check_owner", lambda sid, daemon_sid: ("me", "here"))
-    monkeypatch.setattr(spawner_win, "Logon", _OwnLogon)
+def spawner():
+    # Unprivileged, as the daemon's own under `holm serve`: it starts servers
+    # as this account, with a restricted copy of its own token.
     pipe = rf"\\.\pipe\steerholm-spawner-test-{uuid.uuid4().hex}"
-    running = spawner_win.WindowsSpawner(me, pipe).start()
+    running = spawner_win.WindowsSpawner(own_identity(), pipe).start()
     yield pipe
     running.close()
 
@@ -115,22 +96,9 @@ async def test_a_server_that_does_not_exit_is_ended_with_what_it_started(spawner
 
 _SPAWNER_PROCESS = """
 import sys, threading
-import win32api, win32con, win32profile, win32security, anyio
 from steerholm import spawner_win
-from steerholm.accountenv import account_env
 from steerholm.admin import own_identity
 
-class OwnLogon:
-    def __init__(self, name, domain):
-        own = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.MAXIMUM_ALLOWED)
-        self.token = win32security.CreateRestrictedToken(own, 0, None, None, None)
-        self.home = win32profile.GetUserProfileDirectory(self.token)
-        self.env = anyio.run(account_env)
-    def close(self):
-        self.token.Close()
-
-spawner_win.check_owner = lambda sid, daemon_sid: ("me", "here")
-spawner_win.Logon = OwnLogon
 spawner_win.WindowsSpawner(own_identity(), sys.argv[1]).start()
 threading.Event().wait()
 """
@@ -193,7 +161,7 @@ async def test_the_spawners_refusal_reaches_the_daemon():
     pipe = rf"\\.\pipe\steerholm-spawner-test-{uuid.uuid4().hex}"
     running = spawner_win.WindowsSpawner(own_identity(), pipe).start()
     try:
-        with pytest.raises(SpawnerError, match="SYSTEM"):
+        with pytest.raises(SpawnerError, match="only as that account"):
             async with spawner_win.launch(pipe, "S-1-5-18", ["cmd"], {}):
                 pass
     finally:
@@ -208,7 +176,15 @@ async def test_a_spawner_that_is_not_running_is_reported():
             pass
 
 
-def test_the_spawners_limits():
+def test_unprivileged_it_starts_servers_only_as_its_own_account():
+    me = own_identity()
+    assert spawner_win.check_owner(me, me)
+    with pytest.raises(ValueError, match="only as that account"):
+        spawner_win.check_owner("S-1-5-21-1-2-3-99999", me)
+
+
+def test_the_privileged_spawners_limits(monkeypatch):
+    monkeypatch.setattr(spawner_win, "own_identity", lambda: "S-1-5-18")    # as SYSTEM
     me = own_identity()
     for sid, message in (("S-1-5-18", "SYSTEM"), ("S-1-5-19", "SYSTEM"), (me, "daemon's own"),
                          ("S-1-12-1-1111-2222-3333-4444", "Entra ID"),

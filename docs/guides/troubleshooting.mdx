@@ -62,26 +62,19 @@ The Bearer token is missing, malformed, or not a valid access key.
   with `holm rotate agent <name>` and update the tool with it — the upgrade has
   already run, so it will not look in the keyring again.
 
-## Steerholm refuses to run: "is schema vN, from an earlier version of Steerholm"
+## Every command says "Could not upgrade the stored data"
 
-The stored data was written by an earlier version. The daemon upgrades it when
-it starts, so this means the daemon has not started since the update, or the
-upgrade failed. Start it:
+The daemon upgrades the stored data when a new version first starts. When it
+can't, it leaves the data as it was and keeps running without serving anything
+else: every `holm` command, `holm status` included, gives the reason, and agents
+can't connect until it's fixed.
 
-```bash
-holm start
-```
+If the reason says the data is from a newer version of Steerholm and to
+**upgrade Steerholm**, a newer version wrote it: update Steerholm rather than
+going back to an older one.
 
-If it does not come up, its log says why — `journalctl --user -u steerholm` on
-Linux, `daemon.log` in the config directory on macOS and Windows. A failed
-upgrade leaves your data as it was.
-
-If the message says instead that this build understands an older schema and to
-**upgrade Steerholm**, a newer version wrote the data: update Steerholm rather
-than going back to an older one.
-
-Steerholm refuses rather than guessing, because reading an older layout with a
-newer build would look like every agent having no grants at all.
+Steerholm refuses rather than guessing, because reading a layout it doesn't
+understand would look like every agent having no grants at all.
 
 ## "config.json cannot be loaded"
 
@@ -95,15 +88,15 @@ The file exists but Steerholm cannot read it. The message says why:
 
 Steerholm refuses to carry on rather than start from an empty configuration in
 its place. Nothing is written to the file while it is in this state, so fixing
-it restores everything as it was. `holm version`, `holm status`, `holm stop`
-and `holm update` still run; commands that read or change the configuration do
-not, and the daemon does not start.
+it restores everything as it was. The daemon keeps running without serving
+anything else: every `holm` command, `holm status` included, gives this
+message, and agents can't connect.
 
-Fix the file, or move it aside to start fresh, then start the daemon with
-`holm start`. Prefer the CLI over editing the file directly. The daemon reads it
-only when it starts, so an edit made while it runs takes effect at the next
-restart — and the next change you make with `holm` writes over it. Stop the
-daemon before editing by hand.
+Fix the file, or move it aside to start fresh, then restart the daemon with
+`holm stop` and `holm start`. Prefer the CLI over editing the file directly. The
+daemon reads it only when it starts, so an edit made while it runs takes effect
+at the next restart — and the next change you make with `holm` writes over it.
+Stop the daemon before editing by hand.
 
 ## The daemon isn't running
 

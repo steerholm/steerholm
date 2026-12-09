@@ -4,45 +4,22 @@ Built with --windowed so the per-user logon Scheduled Task runs the daemon with
 no console window. It serves the same gateway as `holm serve`, but as a
 background process: since no console is attached, all output goes to a log file.
 
-This is not a Windows service — it runs as the user via the logon task, exactly
-like the systemd --user unit (Linux) and the LaunchAgent (macOS).
+Run by the per-user logon task today, and by the Windows service in the
+system install.
 """
-import os
-import sys
+import logging
 
-# In --windowed mode there is no console, so sys.stdout/sys.stderr are None.
-# Redirect to a log file before anything (logging, uvicorn) tries to write.
-_log_dir = os.path.join(os.environ.get("APPDATA", ""), "steerholm")
-try:
-    os.makedirs(_log_dir, exist_ok=True)
-    _log = open(os.path.join(_log_dir, "daemon.log"), "a", buffering=1, encoding="utf-8")
-except OSError:
-    # Never leave stdout/stderr as None in --windowed mode (logging would break).
-    _log = open(os.devnull, "w")
-sys.stdout = _log
-sys.stderr = _log
+# daemon.log beside the state it serves, set up before anything writes output.
+from steerholm.config import CONFIG_DIR
+from steerholm.daemonlog import to_file
+
+to_file(str(CONFIG_DIR))
 
 import asyncio
-import logging
 
 from steerholm.gateway import run_daemon
 from steerholm.config import DEFAULT_HOST, DEFAULT_PORT
 
-logging.basicConfig(
-    level=logging.INFO,
-    stream=sys.stderr,
-    format="%(asctime)s %(levelname)s %(message)s",
-)
-
 if __name__ == "__main__":
-    from steerholm.config import EX_CONFIG, UnusableStateError
-
     logging.info("Starting Steerholm daemon on http://%s:%s/mcp", DEFAULT_HOST, DEFAULT_PORT)
-    try:
-        asyncio.run(run_daemon(DEFAULT_HOST, DEFAULT_PORT))
-    except UnusableStateError as e:
-        # Expected and diagnosable, not a crash: stored data that could not be
-        # upgraded or read. Restarting cannot fix it, so exit with the code the
-        # service is told not to restart on, instead of looping.
-        logging.error("%s", e)
-        raise SystemExit(EX_CONFIG)
+    asyncio.run(run_daemon(DEFAULT_HOST, DEFAULT_PORT))
