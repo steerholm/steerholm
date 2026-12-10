@@ -98,7 +98,13 @@ def e2e_port():
 
 @pytest.fixture
 def e2e_setup(e2e_config, e2e_dir, e2e_port):
-    e2e_config.add_server("everything", command="npx -y @modelcontextprotocol/server-everything")
+    # Owned by the account running the tests, which the daemon's own spawner
+    # starts it as — as `holm add server` records its caller.
+    from steerholm.admin import account_name, own_identity
+    from steerholm.models import Owner
+    me = own_identity()
+    e2e_config.add_server("everything", command="npx -y @modelcontextprotocol/server-everything",
+                          owner=Owner(id=me, name=account_name(me)))
 
     full_token = e2e_config.add_agent("full-access")
     restricted_token = e2e_config.add_agent("restricted")
@@ -135,8 +141,12 @@ async def e2e_daemon(e2e_setup):
     # wait for the downstream itself: a cold npx download can take well past a
     # few seconds on CI. Allow a generous budget.
     for _ in range(180):  # ~90s cap; breaks as soon as it is up
-        if gateway.server_status().get("everything", {}).get("state") == "running":
+        state = gateway.server_status().get("everything", {})
+        if state.get("state") == "running":
             break
+        if state.get("state") == "failed":         # a start that failed won't come up by waiting
+            daemon_task.cancel()
+            pytest.fail(f"Server 'everything' failed to start: {state.get('error')}")
         if daemon_task.done():
             pytest.fail(f"Daemon exited: {daemon_task.exception()!r}")
         await asyncio.sleep(0.5)
