@@ -387,7 +387,9 @@ class TestConfigPlatformDir:
 
     def test_a_service_accounts_state_is_the_system_store(self, monkeypatch):
         # The system install's daemon: nothing tells it where; who it is does.
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:998")
+        # Below the threshold on every OS (macOS 500, Linux 1000), which is fixed
+        # when the module loads, whatever sys.platform is faked to.
+        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:200")
         monkeypatch.setattr(sys, "platform", "linux")
         assert _cfg._get_config_dir() == Path("/var/lib/steerholm")
         monkeypatch.setattr(sys, "platform", "darwin")
