@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner.py:124 Spawner listening on /tmp/sp00l2__6f/s for uid 501
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: 1 validation error for StartRequest
+command
+  List should have at least 1 item after validation, not 0 [type=too_short, input_value=[], input_type=list]
+    For further information visit https://errors.pydantic.dev/2.14/v/too_short
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: This Steerholm runs as runner, so it can start servers only as runner.

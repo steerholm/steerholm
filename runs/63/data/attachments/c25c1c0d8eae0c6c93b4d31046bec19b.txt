@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-876-0308a234 for S-1-5-21-3844424287-2097225502-1594716964-500
+INFO     steerholm:process_manager.py:58 Starting server downstream...
+INFO     steerholm.spawner:spawner_win.py:206 Started C:/hostedtoolcache/windows/Python/3.12.10/x64/python.exe as S-1-5-21-3844424287-2097225502-1594716964-500 (pid 5976)
+INFO     steerholm:process_manager.py:133 Connected to downstream. Provides 3 tools.
+INFO     steerholm:process_manager.py:141 Stopping server downstream...
+INFO     steerholm:process_manager.py:151 Server downstream stopped.

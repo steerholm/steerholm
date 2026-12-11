@@ -1,0 +1,1 @@
+{"id":"8c80316370aa3b1db43933353002c74a.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.integration.test_gateway_coverage#test_a_spawner_that_cannot_start_leaves_no_channel_open","name":"test_a_spawner_that_cannot_start_leaves_no_channel_open","status":"passed","testResultsByEnv":{"default":"71ed5d44c3cd5c4965145e570ab835ed"}}

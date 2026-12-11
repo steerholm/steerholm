@@ -1,0 +1,7 @@
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 1.
+WARNING  steerholm.migrations:m0002_key_hash_in_config.py:77 No key hash for 'bob', 'amy'. Reissue their keys with `holm rotate agent <name>` — until then those agents cannot authenticate.
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 2.
+INFO     steerholm.migrations:m0003_owners.py:37 Recorded runnervmadfh8\runneradmin as the owner of 3 server(s) and agent(s).
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 3.
+WARNING  steerholm.migrations:m0002_key_hash_in_config.py:60 Could not read the keyring entry for 'amy': org.freedesktop.Secret.Error.IsLocked
+WARNING  steerholm.migrations:m0002_key_hash_in_config.py:77 No key hash for 'amy'. Reissue their keys with `holm rotate agent <name>` — until then those agents cannot authenticate.

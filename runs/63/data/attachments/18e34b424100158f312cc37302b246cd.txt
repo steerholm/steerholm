@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner.py:124 Spawner listening on /tmp/spqs4udi7y/s for uid 501
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: 1 validation error for StartRequest
+owner
+  Field required [type=missing, input_value={'command': ['x']}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/missing
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: This Steerholm runs as runner, so it can start servers only as runner.

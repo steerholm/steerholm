@@ -1,0 +1,14 @@
+INFO     steerholm:gateway.py:985 Listening on http://127.0.0.1:51311/mcp
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-876-040211de for S-1-5-21-3844424287-2097225502-1594716964-500
+INFO     mcp.server.streamable_http_manager:streamable_http_manager.py:116 StreamableHTTP session manager started
+INFO     httpx:_client.py:1740 HTTP Request: GET http://127.0.0.1:51311/healthz "HTTP/1.1 200 OK"
+INFO     mcp.server.streamable_http_manager:streamable_http_manager.py:120 StreamableHTTP session manager shutting down
+ERROR    uvicorn.error:on.py:134 Traceback (most recent call last):
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\starlette\routing.py", line 668, in lifespan
+    await receive()
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\uvicorn\lifespan\on.py", line 137, in receive
+    return await self.receive_queue.get()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\asyncio\queues.py", line 158, in get
+    await getter
+asyncio.exceptions.CancelledError

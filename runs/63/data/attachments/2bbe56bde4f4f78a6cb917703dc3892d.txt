@@ -1,0 +1,5 @@
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-test-3bad2d11cdac40b2959c5eb6bbf53862 for S-1-5-21-3844424287-2097225502-1594716964-500
+WARNING  steerholm.spawner:spawner_win.py:191 Refused to start a server: 1 validation error for StartRequest
+owner
+  String should match pattern '^S-1-\d+(-\d+)+$' [type=string_pattern_mismatch, input_value='nobody', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch

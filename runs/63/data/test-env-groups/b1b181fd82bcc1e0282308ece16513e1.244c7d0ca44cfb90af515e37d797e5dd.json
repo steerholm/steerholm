@@ -1,0 +1,1 @@
+{"id":"b1b181fd82bcc1e0282308ece16513e1.244c7d0ca44cfb90af515e37d797e5dd","fullName":"tests.integration.test_spawner_win#test_a_malformed_request_is_answered_with_what_is_wrong","name":"test_a_malformed_request_is_answered_with_what_is_wrong[{\"owner\": 1000, \"command\": [\"x\"]}-owner]","status":"passed","testResultsByEnv":{"default":"d1b89146b393f0cdc4520e6a2e647b0d"}}

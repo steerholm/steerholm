@@ -1,0 +1,1 @@
+{"id":"e02a0edb2eaa21d81b312a7af8395a66.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.integration.test_spawner#test_unprivileged_it_starts_servers_only_as_its_own_account","name":"test_unprivileged_it_starts_servers_only_as_its_own_account","status":"passed","testResultsByEnv":{"default":"6e7e25c7ee33602f42d4e19f9fde8d99"}}

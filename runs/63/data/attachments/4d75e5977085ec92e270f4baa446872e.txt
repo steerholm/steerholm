@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-876-3bea1c77 for S-1-5-21-3844424287-2097225502-1594716964-500
+INFO     steerholm:process_manager.py:58 Starting server parent...
+INFO     steerholm.spawner:spawner_win.py:206 Started C:/hostedtoolcache/windows/Python/3.12.10/x64/python.exe as S-1-5-21-3844424287-2097225502-1594716964-500 (pid 7300)
+INFO     steerholm:process_manager.py:133 Connected to parent. Provides 3 tools.
+INFO     steerholm:process_manager.py:141 Stopping server parent...
+INFO     steerholm:process_manager.py:151 Server parent stopped.

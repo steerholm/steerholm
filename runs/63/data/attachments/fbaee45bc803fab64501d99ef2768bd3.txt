@@ -1,0 +1,5 @@
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-test-6d87b08f53d841449b312ff1559fbbca for S-1-5-21-3844424287-2097225502-1594716964-500
+WARNING  steerholm.spawner:spawner_win.py:191 Refused to start a server: 1 validation error for StartRequest
+command
+  List should have at least 1 item after validation, not 0 [type=too_short, input_value=[], input_type=list]
+    For further information visit https://errors.pydantic.dev/2.14/v/too_short

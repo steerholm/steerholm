@@ -1,0 +1,8 @@
+INFO:     127.0.0.1:42516 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42530 - "POST /mcp HTTP/1.1" 202 Accepted
+INFO:     127.0.0.1:42546 - "GET /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42560 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42570 - "POST /mcp HTTP/1.1" 202 Accepted
+INFO:     127.0.0.1:42576 - "GET /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42582 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42594 - "POST /mcp HTTP/1.1" 200 OK
