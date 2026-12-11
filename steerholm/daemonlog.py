@@ -24,6 +24,10 @@ class _ToLog:
     def flush(self):
         pass
 
+    def isatty(self):
+        # Asked by uvicorn's log formatter, to decide on colours: not a terminal.
+        return False
+
 
 def to_file(folder: str) -> None:
     """Send everything to `folder`/daemon.log, rotated."""

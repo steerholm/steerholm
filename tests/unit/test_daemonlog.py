@@ -37,3 +37,12 @@ def test_the_log_is_rotated(logs, monkeypatch):
     names = sorted(p.name for p in logs.iterdir())
     assert names == ["daemon.log", "daemon.log.1", "daemon.log.2", "daemon.log.3"]
     assert "line 39" in (logs / "daemon.log").read_text()
+
+
+def test_uvicorn_can_set_up_its_logging_on_the_replaced_streams(logs):
+    # The windowless daemon runs uvicorn after its output is replaced; uvicorn
+    # asks the stream whether it is a terminal, to decide on colours.
+    import uvicorn
+    daemonlog.to_file(str(logs))
+    uvicorn.Config(lambda scope, receive, send: None)       # configures logging on creation
+    logging.getLogger("uvicorn.error").info("listening")
