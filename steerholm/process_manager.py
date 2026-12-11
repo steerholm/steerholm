@@ -177,21 +177,29 @@ class SteerholmDaemon:
     def __init__(self):
         # Every stdio server is started through a spawner (open_spawner).
         self.spawner: Optional[str] = None
+        # Whether that spawner can start servers as other accounts: the system
+        # install's, or the daemon's own when it runs as root / SYSTEM. If not,
+        # it starts them only as `self.account`, the daemon's own.
+        self.privileged = False
+        self.account: Optional[str] = None
         self._own_spawner = None
+        self._own_folder: Optional[str] = None     # the Unix one's socket folder
         self.shared_processes: Dict[str, ServerProcess] = {}
         self.server_health: Dict[str, ServerHealth] = {}
 
     async def open_spawner(self) -> None:
         """Choose the spawner, by who the daemon runs as.
 
-        As a system account — the system install's service — the privileged
-        spawner, at its fixed place: such an account must never run a server
-        itself, so there is no fallback; servers fail if it is not answering.
-        As a person — `holm serve`, a container, CI — a spawner of its own, in
-        this process, which can start servers only as that person."""
-        from .config import is_service_account, own_identity
+        As the system install's service account, the privileged spawner at its
+        fixed place: that account must never run a server itself, so there is
+        no fallback; servers fail if it is not answering. As anyone else —
+        `holm serve`, a container, CI — a spawner of its own, in this process,
+        which can start servers only as that account."""
+        from .config import is_steerholm_service, own_identity
         me = own_identity()
-        if is_service_account(me):
+        self.account = me
+        self.privileged = is_steerholm_service(me) or me in ("uid:0", "S-1-5-18")
+        if is_steerholm_service(me):
             if os.name == "nt":
                 from .spawner_win import DEFAULT_PIPE as address
             else:
@@ -206,7 +214,8 @@ class SteerholmDaemon:
             return
         from .spawner import run_spawner
         # Short: macOS caps a Unix socket path at 104 bytes.
-        path = os.path.join(tempfile.mkdtemp(prefix="holm", dir="/tmp"), "spawner.sock")
+        self._own_folder = tempfile.mkdtemp(prefix="holm", dir="/tmp")
+        path = os.path.join(self._own_folder, "spawner.sock")
         self._own_spawner = asyncio.create_task(
             run_spawner(path, os.getuid(), handle_signals=False))
         for _ in range(200):
@@ -221,15 +230,16 @@ class SteerholmDaemon:
     async def close_spawner(self) -> None:
         """End the daemon's own spawner, if it has one."""
         own, self._own_spawner = self._own_spawner, None
-        if own is None:
-            return
-        if os.name == "nt":
-            await asyncio.to_thread(own.close)
-            return
-        own.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await own
-        shutil.rmtree(os.path.dirname(self.spawner), ignore_errors=True)
+        folder, self._own_folder = self._own_folder, None
+        if own is not None:
+            if os.name == "nt":
+                await asyncio.to_thread(own.close)
+            else:
+                own.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await own
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
 
     async def start_shared_server(self, server: Server):
         proc = ServerProcess(server, spawner=self.spawner)

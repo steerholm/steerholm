@@ -46,3 +46,11 @@ def test_uvicorn_can_set_up_its_logging_on_the_replaced_streams(logs):
     daemonlog.to_file(str(logs))
     uvicorn.Config(lambda scope, receive, send: None)       # configures logging on creation
     logging.getLogger("uvicorn.error").info("listening")
+
+
+def test_the_replaced_streams_answer_like_streams(logs):
+    import io
+    daemonlog.to_file(str(logs))
+    assert sys.stdout.isatty() is False and sys.stdout.writable()
+    with pytest.raises(io.UnsupportedOperation):
+        sys.stdout.fileno()

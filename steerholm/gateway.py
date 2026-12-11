@@ -677,12 +677,21 @@ class SteerholmGateway:
         return self._apply_server_changes()
 
     def _refuse_if_unrunnable(self, owner: str) -> None:
-        """A stdio server the spawner could never start as its owner is refused
-        now, rather than added and then reported failed: the owner's account
-        alone tells. Only where the spawner starts servers (the system
-        install); otherwise they run as the daemon's own user."""
-        if self.daemon.spawner and (refusal := owner_refusal(owner)):
-            raise ValueError(refusal)
+        """A stdio server the daemon's spawner could never start as its owner
+        is refused now, rather than added and then reported failed: the owner's
+        account alone tells. A privileged spawner refuses kinds of account
+        (system accounts, Entra ID); the daemon's own unprivileged one starts
+        servers only as the daemon's account."""
+        daemon = self.daemon
+        if daemon.spawner is None:
+            return                   # not serving yet
+        if daemon.privileged:
+            if refusal := owner_refusal(owner):
+                raise ValueError(refusal)
+        elif owner != daemon.account:
+            name = account_name(daemon.account)
+            raise ValueError(f"This Steerholm runs as {name}, so it can start servers only "
+                             f"as {name}.")
 
     async def _admin_modify_server(self, caller: str, args: dict) -> dict:
         name = args.get("name")

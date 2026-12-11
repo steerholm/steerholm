@@ -6,6 +6,7 @@ goes to a log file rotated here, and what is written to stdout / stderr (a
 stray print, a traceback) becomes log lines in it rather than holding a file of
 its own open.
 """
+import io
 import logging
 import os
 import sys
@@ -15,18 +16,18 @@ LOG_BYTES = 10 * 1024 * 1024
 LOG_BACKUPS = 3
 
 
-class _ToLog:
+class _ToLog(io.TextIOBase):
+    """A text stream whose writes become log lines. Everything else a library
+    may ask a stream — is it a terminal (uvicorn, for colours), its file
+    number — gets the standard answer for one that is neither."""
+
+    def writable(self):
+        return True
+
     def write(self, text):
         for line in text.rstrip().splitlines():
             logging.getLogger("steerholm").info("%s", line)
         return len(text)
-
-    def flush(self):
-        pass
-
-    def isatty(self):
-        # Asked by uvicorn's log formatter, to decide on colours: not a terminal.
-        return False
 
 
 def to_file(folder: str) -> None:

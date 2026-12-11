@@ -18,6 +18,8 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ### Changed
 
+- On Windows the daemon's `daemon.log` is rotated (10 MB, three kept) and
+  also holds output that went nowhere before, tracebacks included.
 - A stdio server starts with a defined environment instead of the daemon's
   whole one: the account variables the MCP SDK passes on (`HOME`, `USER`,
   `PATH`, ...), read when it starts — from your login shell on Linux and macOS,

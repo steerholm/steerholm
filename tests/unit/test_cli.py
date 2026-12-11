@@ -276,6 +276,9 @@ async def test_a_daemon_run_as_a_person_has_a_spawner_of_its_own(monkeypatch):
     try:
         assert daemon.spawner not in (getattr(spawner, "DEFAULT_SOCKET", None),
                                       r"\\.\pipe\steerholm-spawner")
+        from steerholm.config import own_identity
+        assert daemon.account == own_identity()
+        assert daemon.privileged is (own_identity() in ("uid:0", "S-1-5-18"))
     finally:
         await daemon.close_spawner()
 
@@ -284,9 +287,25 @@ async def test_a_daemon_run_as_a_person_has_a_spawner_of_its_own(monkeypatch):
 async def test_a_daemon_run_as_a_system_account_uses_the_privileged_spawner(monkeypatch):
     # And nothing else: such an account must never run a server itself.
     from steerholm import config, process_manager, spawner
-    monkeypatch.setattr(config, "is_service_account", lambda identity: True)
+    monkeypatch.setattr(config, "is_steerholm_service", lambda identity: True)
     daemon = process_manager.SteerholmDaemon()
     await daemon.open_spawner()
     expected = r"\\.\pipe\steerholm-spawner" if os.name == "nt" else spawner.DEFAULT_SOCKET
-    assert daemon.spawner == expected and daemon._own_spawner is None
+    assert daemon.spawner == expected and daemon._own_spawner is None and daemon.privileged
     await daemon.close_spawner()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="the Unix in-process spawner")
+async def test_a_spawner_that_does_not_start_says_so_and_leaves_nothing(monkeypatch):
+    import glob
+    from steerholm import process_manager, spawner
+
+    async def broken(*args, **kwargs):
+        raise OSError("no socket here")
+    monkeypatch.setattr(spawner, "run_spawner", broken)
+    before = set(glob.glob("/tmp/holm*"))
+    daemon = process_manager.SteerholmDaemon()
+    with pytest.raises(RuntimeError, match="own spawner did not start"):
+        await daemon.open_spawner()
+    assert set(glob.glob("/tmp/holm*")) == before

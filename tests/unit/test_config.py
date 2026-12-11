@@ -381,35 +381,32 @@ class TestConfigPlatformDir:
 
     def test_unix_config_dir(self, monkeypatch):
         monkeypatch.setattr(sys, "platform", "linux")
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:1000")
+        monkeypatch.setattr(_cfg, "is_steerholm_service", lambda identity: False)
         from steerholm.config import _get_config_dir
         assert ".steerholm" in str(_get_config_dir())
 
     def test_a_service_accounts_state_is_the_system_store(self, monkeypatch):
         # The system install's daemon: nothing tells it where; who it is does.
-        # Below the threshold on every OS (macOS 500, Linux 1000), which is fixed
-        # when the module loads, whatever sys.platform is faked to.
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:200")
+        monkeypatch.setattr(_cfg, "is_steerholm_service", lambda identity: True)
         monkeypatch.setattr(sys, "platform", "linux")
         assert _cfg._get_config_dir() == Path("/var/lib/steerholm")
         monkeypatch.setattr(sys, "platform", "darwin")
         assert _cfg._get_config_dir() == Path("/Library/Application Support/Steerholm")
         monkeypatch.setattr(sys, "platform", "win32")
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "S-1-5-19")
         monkeypatch.setenv("PROGRAMDATA", "/fake/programdata")
         assert _cfg._get_config_dir() == Path("/fake/programdata") / "Steerholm"
 
     def test_a_person_keeps_their_own_folder_and_the_override_wins(self, monkeypatch, tmp_path):
         monkeypatch.setattr(sys, "platform", "linux")
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:1000")
+        monkeypatch.setattr(_cfg, "is_steerholm_service", lambda identity: False)
         assert ".steerholm" in str(_cfg._get_config_dir())
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "uid:0")
+        monkeypatch.setattr(_cfg, "is_steerholm_service", lambda identity: True)
         monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
         assert _cfg._get_config_dir() == tmp_path
 
     def test_windows_config_dir(self, monkeypatch):
         monkeypatch.setattr(sys, "platform", "win32")
-        monkeypatch.setattr(_cfg, "own_identity", lambda: "S-1-5-21-1-2-3-1001")
+        monkeypatch.setattr(_cfg, "is_steerholm_service", lambda identity: False)
         monkeypatch.setenv("APPDATA", "/fake/appdata")
         from steerholm.config import _get_config_dir
         path = _get_config_dir()
@@ -1023,10 +1020,30 @@ def test_a_retention_change_with_one_bad_value_changes_nothing(config_manager):
     assert config_manager.config.audit == before
 
 
-@pytest.mark.parametrize("identity,service", [
-    ("uid:1000", False), ("uid:0", True), ("uid:20", True),
-    ("S-1-5-21-1-2-3-1001", False), ("S-1-12-1-1-2-3-4", False),     # local/AD, Entra ID: people
-    ("S-1-5-18", True), ("S-1-5-19", True), ("S-1-5-20", True), ("S-1-5-80-1-2", True),
-])
-def test_who_is_a_service_account(identity, service):
-    assert _cfg.is_service_account(identity) is service
+def test_the_system_installs_daemon_is_known_by_its_account(monkeypatch, tmp_path):
+    if os.name == "nt":
+        assert _cfg.is_steerholm_service("S-1-5-19")                 # LocalService
+        assert not _cfg.is_steerholm_service("S-1-5-18")
+        assert not _cfg.is_steerholm_service("S-1-5-21-1-2-3-1001")
+        return
+    # The account that owns the system store, which the installer made for it.
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(_cfg, "system_store", lambda: store)
+    assert _cfg.is_steerholm_service(f"uid:{os.getuid()}")
+    assert not _cfg.is_steerholm_service(f"uid:{os.getuid() + 1}")   # anyone else, a namesake too
+    store.rmdir()
+    assert not _cfg.is_steerholm_service(f"uid:{os.getuid()}")      # no system install here
+
+
+def test_a_persons_first_uid_is_the_systems_own(monkeypatch, tmp_path):
+    defs = tmp_path / "login.defs"
+    defs.write_text("# comment\nUID_MIN                   500\nUID_MAX 60000\n")
+    real = Path
+    monkeypatch.setattr(_cfg, "Path", lambda p: defs if p == "/etc/login.defs" else real(p))
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert _cfg._first_user_uid() == 500
+    defs.unlink()
+    assert _cfg._first_user_uid() == 1000                            # no file: the usual
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert _cfg._first_user_uid() == 500

@@ -19,10 +19,25 @@ from .files import read_text, restrict, write_atomic
 logger = logging.getLogger("steerholm.config")
 
 
-# Below this, an account is the system's own (a service), never a person's.
-FIRST_USER_UID = 500 if sys.platform == "darwin" else 1000
-# Windows accounts that are people: local and Active Directory, and Entra ID.
-_PERSON_SIDS = ("S-1-5-21-", "S-1-12-1-")
+def _first_user_uid() -> int:
+    """The lowest uid a person's account gets: the system's own setting on
+    Linux (UID_MIN in /etc/login.defs, what useradd uses), macOS's 500."""
+    if sys.platform == "darwin":
+        return 500
+    try:
+        for line in Path("/etc/login.defs").read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == "UID_MIN":
+                return int(parts[1])
+    except (OSError, ValueError):
+        pass
+    return 1000
+
+
+# Below this, an account is the system's own, never a person's.
+FIRST_USER_UID = _first_user_uid()
+# The account the system install runs the daemon as on Windows: LocalService.
+_LOCAL_SERVICE = "S-1-5-19"
 
 
 def own_identity() -> str:
@@ -40,14 +55,22 @@ def own_identity() -> str:
     return win32security.ConvertSidToStringSid(sid)
 
 
-def is_service_account(identity: str) -> bool:
-    """Whether an account is root, SYSTEM, or a service or system account,
-    rather than a person's. A daemon run as one is the system install's: its
-    state is the system store, and it starts no server as itself."""
-    if identity.startswith("uid:"):
-        uid = int(identity[4:])
-        return uid == 0 or uid < FIRST_USER_UID
-    return not identity.startswith(_PERSON_SIDS)
+def is_steerholm_service(identity: str) -> bool:
+    """Whether an account is the one the system install runs the daemon as.
+    A daemon run as it is the system install's: the system store, and the
+    privileged spawner. Anyone else — a person, root, a container's app user —
+    runs a daemon of their own.
+
+    On Linux and macOS: the account that owns the system store, which the
+    installer creates for it — no name, no uid range to guess from, and on a
+    machine without the system install there is no store. On Windows:
+    LocalService."""
+    if not identity.startswith("uid:"):
+        return identity == _LOCAL_SERVICE
+    try:
+        return system_store().stat().st_uid == int(identity[4:])
+    except OSError:
+        return False                 # no store: not the system install
 
 
 def system_store() -> Path:
@@ -61,12 +84,12 @@ def system_store() -> Path:
 
 def _get_config_dir() -> Path:
     """Where the state is: STEERHOLM_CONFIG_DIR when set (a separate daemon for
-    testing); the system store for a daemon run as a service account; the
-    person's own folder otherwise."""
+    testing); the system store for the system install's daemon; the account's
+    own folder otherwise."""
     override = os.environ.get("STEERHOLM_CONFIG_DIR")
     if override:
         return Path(override)
-    if is_service_account(own_identity()):
+    if is_steerholm_service(own_identity()):
         return system_store()
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))

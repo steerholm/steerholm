@@ -53,8 +53,8 @@ class ChannelInUse(Exception):
 # root / Administrators (as with Docker). Created by the system install.
 GROUP = "steerholm"            # on Windows too: group names there ignore case
 _ADMINISTRATORS = "S-1-5-32-544"
-_LOCAL_SERVICE = "S-1-5-19"
 _SYSTEM = "S-1-5-18"
+_LOCAL_SERVICE = _config._LOCAL_SERVICE
 NOT_ALLOWED = (f"Only members of the {GROUP} group can use Steerholm on this machine. "
                f"Ask an administrator to add you.")
 
