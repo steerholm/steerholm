@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:976 Listening on http://127.0.0.1:0/mcp
+ERROR    steerholm:gateway.py:983 stop the test once startup has run

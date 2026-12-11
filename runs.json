@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 62,
+    "run_id": "48753608151",
+    "date": "2026-12-11T09:29:45Z",
+    "ref": "stage3/daemon-wiring",
+    "commit": "bfd21a3d850c3107026b9feb87c16594292069e8",
+    "trigger": "workflow_dispatch",
+    "passed": 2488,
+    "failed": 0,
+    "skipped": 115
+  },
+  {
     "run_number": 58,
     "run_id": "48112278397",
     "date": "2026-12-08T17:50:47Z",

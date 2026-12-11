@@ -1,0 +1,2 @@
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: The spawner never starts a server as root.
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: uid 1 is a system account; the spawner starts servers only as people's accounts.

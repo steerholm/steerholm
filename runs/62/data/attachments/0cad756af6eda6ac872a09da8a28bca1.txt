@@ -1,0 +1,5 @@
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 1.
+WARNING  steerholm.migrations:m0002_key_hash_in_config.py:77 No key hash for '2024-bot', 'my agent', 'café'. Reissue their keys with `holm rotate agent <name>` — until then those agents cannot authenticate.
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 2.
+INFO     steerholm.migrations:m0003_owners.py:37 Recorded runnervmadfh8\runneradmin as the owner of 4 server(s) and agent(s).
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 3.

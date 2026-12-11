@@ -1,0 +1,1 @@
+{"id":"350eefb439ad8d3061b1814bd8dde1fd.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_daemonlog#test_uvicorn_can_set_up_its_logging_on_the_replaced_streams","name":"test_uvicorn_can_set_up_its_logging_on_the_replaced_streams","status":"passed","testResultsByEnv":{"default":"900df3bb3690982cdc32ebb6f07ff8c1"}}

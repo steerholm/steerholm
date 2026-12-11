@@ -1,0 +1,2 @@
+INFO     steerholm.spawner:spawner.py:124 Spawner listening on /tmp/sp9dia30dq/s for uid 1001
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: Your login shell (/bin/x) did not finish

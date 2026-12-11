@@ -1,0 +1,36 @@
+INFO     mcp.server.streamable_http_manager:streamable_http_manager.py:116 StreamableHTTP session manager started
+INFO     mcp.server.streamable_http_manager:streamable_http_manager.py:240 Created new transport with session ID: 29e4d0a1398b44929f17147f02b0a7e1
+INFO     httpx:_client.py:1740 HTTP Request: POST http://127.0.0.1:4767/mcp "HTTP/1.1 200 OK"
+INFO     mcp.client.streamable_http:streamable_http.py:181 Received session ID: 29e4d0a1398b44929f17147f02b0a7e1
+INFO     mcp.client.streamable_http:streamable_http.py:193 Negotiated protocol version: 2025-11-25
+INFO     httpx:_client.py:1740 HTTP Request: POST http://127.0.0.1:4767/mcp "HTTP/1.1 202 Accepted"
+INFO     mcp.server.streamable_http_manager:streamable_http_manager.py:240 Created new transport with session ID: 1752c933e5244f8086358b5617146809
+INFO     httpx:_client.py:1740 HTTP Request: POST http://127.0.0.1:4767/mcp "HTTP/1.1 200 OK"
+INFO     mcp.client.streamable_http:streamable_http.py:181 Received session ID: 1752c933e5244f8086358b5617146809
+INFO     mcp.client.streamable_http:streamable_http.py:193 Negotiated protocol version: 2025-11-25
+INFO     httpx:_client.py:1740 HTTP Request: POST http://127.0.0.1:4767/mcp "HTTP/1.1 202 Accepted"
+INFO     mcp.server.streamable_http:streamable_http.py:779 Terminating session: 1752c933e5244f8086358b5617146809
+INFO     httpx:_client.py:1740 HTTP Request: DELETE http://127.0.0.1:4767/mcp "HTTP/1.1 200 OK"
+ERROR    mcp.server.streamable_http:streamable_http.py:728 Error in standalone SSE writer
+Traceback (most recent call last):
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\mcp\server\streamable_http.py", line 718, in standalone_sse_writer
+    async for event_message in standalone_stream_reader:
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\anyio\abc\_streams.py", line 37, in __anext__
+    return await self.receive()
+           ^^^^^^^^^^^^^^^^^^^^
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\anyio\streams\memory.py", line 141, in receive
+    raise ClosedResourceError from None
+anyio.ClosedResourceError
+INFO     mcp.server.streamable_http:streamable_http.py:779 Terminating session: 29e4d0a1398b44929f17147f02b0a7e1
+INFO     httpx:_client.py:1740 HTTP Request: DELETE http://127.0.0.1:4767/mcp "HTTP/1.1 200 OK"
+ERROR    mcp.server.streamable_http:streamable_http.py:728 Error in standalone SSE writer
+Traceback (most recent call last):
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\mcp\server\streamable_http.py", line 718, in standalone_sse_writer
+    async for event_message in standalone_stream_reader:
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\anyio\abc\_streams.py", line 37, in __anext__
+    return await self.receive()
+           ^^^^^^^^^^^^^^^^^^^^
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\site-packages\anyio\streams\memory.py", line 141, in receive
+    raise ClosedResourceError from None
+anyio.ClosedResourceError
+INFO     mcp.server.streamable_http_manager:streamable_http_manager.py:120 StreamableHTTP session manager shutting down

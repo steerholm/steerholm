@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner.py:124 Spawner listening on /tmp/spo2mh0tes/s for uid 501
+INFO     steerholm:process_manager.py:58 Starting server s...
+INFO     steerholm.spawner:spawner.py:193 Started /Library/Frameworks/Python.framework/Versions/3.12/bin/python as runner (pid 2837)
+INFO     steerholm:process_manager.py:133 Connected to s. Provides 3 tools.
+INFO     steerholm:process_manager.py:141 Stopping server s...
+INFO     steerholm:process_manager.py:151 Server s stopped.

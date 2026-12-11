@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner.py:124 Spawner listening on /tmp/spq_yccm4y/s for uid 1001
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: 1 validation error for StartRequest
+owner
+  Input should be a valid integer [type=int_type, input_value='1000', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/int_type
+WARNING  steerholm.spawner:spawner.py:160 Refused to start a server: This Steerholm runs as runner, so it can start servers only as runner.

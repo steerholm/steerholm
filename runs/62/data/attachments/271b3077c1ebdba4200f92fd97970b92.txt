@@ -1,0 +1,4 @@
+/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/pydantic_settings/sources/utils.py:51: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.
+  warnings.warn(  # noqa: B028  (called from many sources at differing depths, so no stacklevel is correct)
+[12/11/26 09:24:53] INFO     Processing request of type            server.py:720
+                             ListToolsRequest                                   

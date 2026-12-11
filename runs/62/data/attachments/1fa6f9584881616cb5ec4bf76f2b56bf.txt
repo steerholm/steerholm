@@ -1,0 +1,2 @@
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-test-6c6e6510755b4a03af5b2ee9b8dc9295 for S-1-5-21-3844424287-2097225502-1594716964-500
+WARNING  steerholm.spawner:spawner_win.py:191 Refused to start a server: This Steerholm runs as your account, so it can start servers only as that account.

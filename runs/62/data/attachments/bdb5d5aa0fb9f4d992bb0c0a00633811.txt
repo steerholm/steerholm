@@ -1,0 +1,3 @@
+ERROR    steerholm:gateway.py:207 Port 53881 is already in use. Is another Steerholm instance running?
+ERROR    steerholm:gateway.py:208 Check with: holm status
+ERROR    steerholm:gateway.py:209 Or use a different port: holm serve --port <port>
