@@ -1,5 +1,6 @@
 """Coverage for the CLI commands and helpers in steerholm.main."""
 import json
+import os
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -478,13 +479,25 @@ def test_version_flag(cli):
 # ─── start / stop / status (platform branches) ──────────────────────
 
 
-def test_start_linux(monkeypatch):
+@pytest.mark.skipif(os.name == "nt", reason="geteuid")
+@pytest.mark.parametrize("root", [True, False])
+@pytest.mark.parametrize("command, units", [("start", ["steerholm"]),
+                                            ("stop", ["steerholm", "steerholm-spawner"])])
+def test_the_system_services_linux(monkeypatch, root, command, units):
     monkeypatch.setattr("sys.platform", "linux")
-    run = MagicMock()
+    monkeypatch.setattr(os, "geteuid", lambda: 0 if root else 1000)
+    run = MagicMock(return_value=MagicMock(returncode=0))
     monkeypatch.setattr("subprocess.run", run)
-    result = runner.invoke(app, ["start"])
-    assert "started" in result.output.lower()
-    assert run.called
+    result = runner.invoke(app, [command])
+    assert result.exit_code == 0 and command + ("ped" if command == "stop" else "ed") in result.output.lower()
+    assert run.call_args.args[0] == ([] if root else ["sudo"]) + ["systemctl", command, *units]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="geteuid")
+def test_a_refused_systemctl_fails_the_command_linux(monkeypatch):
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=1)))
+    assert runner.invoke(app, ["start"]).exit_code == 1
 
 
 @pytest.mark.parametrize("command", ["start", "stop", "status"])
@@ -547,12 +560,6 @@ def test_start_unsupported(monkeypatch):
     assert "Unsupported" in result.output
 
 
-def test_stop_linux(monkeypatch):
-    monkeypatch.setattr("sys.platform", "linux")
-    monkeypatch.setattr("subprocess.run", MagicMock())
-    assert "stopped" in runner.invoke(app, ["stop"]).output.lower()
-
-
 def test_stop_darwin(monkeypatch):
     monkeypatch.setattr("sys.platform", "darwin")
     monkeypatch.setattr("subprocess.run", MagicMock())
@@ -602,8 +609,10 @@ def test_status_linux_active(monkeypatch):
 
 def test_status_linux_inactive(monkeypatch):
     monkeypatch.setattr("sys.platform", "linux")
-    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(stdout="inactive\n")))
+    run = MagicMock(return_value=MagicMock(stdout="inactive\n"))
+    monkeypatch.setattr("subprocess.run", run)
     assert "inactive" in runner.invoke(app, ["status"]).output.lower()
+    assert run.call_args.args[0] == ["systemctl", "is-active", "steerholm"]     # the system unit
 
 
 def test_status_darwin_running(monkeypatch):
@@ -956,6 +965,83 @@ def test_show_config_reflects_a_change(cli):
     result = runner.invoke(app, ["log", "config"])
     assert "Max files:     4" in result.output
     assert "40 MB" in result.output              # disk ceiling = 10 MB x 4
+
+
+# ─── update config / set: the machine's update check ────────────────
+
+
+def test_update_config_shows_the_check_on_by_default(cli):
+    result = runner.invoke(app, ["update", "config"])
+    assert result.exit_code == 0 and "on (once a day)" in result.output
+
+
+def test_update_set_turns_it_off_for_the_machine(cli, monkeypatch):
+    monkeypatch.setattr("steerholm.updater.update_binary",
+                        MagicMock(side_effect=AssertionError("not an update")))
+    result = runner.invoke(app, ["update", "set", "--check", "off"])
+    assert result.exit_code == 0, result.output
+    assert cli.config.updates.check is False                     # in the state
+    assert "off" in runner.invoke(app, ["update", "config"]).output
+
+
+@pytest.mark.parametrize("value", [None, "no", "false"])
+def test_update_set_takes_only_on_or_off(cli, value):
+    result = runner.invoke(app, ["update", "set"] + (["--check", value] if value else []))
+    assert result.exit_code == 1 and "--check on or --check off" in result.output
+
+
+def test_the_daemon_takes_only_a_boolean(cli):
+    import asyncio
+    from conftest import make_gateway
+    gateway = make_gateway(cli)
+    with pytest.raises(ValueError, match="true or false"):
+        asyncio.run(gateway._admin_update_set("uid:0", {"check": "off"}))
+
+
+class TestTheHintHonoursTheMachine:
+    @pytest.fixture
+    def hint(self, monkeypatch):
+        monkeypatch.delenv("STEERHOLM_NO_UPDATE_CHECK", raising=False)
+        console = MagicMock()
+        monkeypatch.setattr(m, "err_console", console)
+        return console
+
+    def _daemon_says(self, monkeypatch, check):
+        def request(op, **args):
+            if isinstance(check, Exception):
+                raise check
+            return {"check": check}
+        monkeypatch.setattr(m.admin, "request", request)
+
+    def test_off_looks_nowhere_and_says_nothing(self, hint, monkeypatch):
+        self._daemon_says(monkeypatch, False)
+        monkeypatch.setattr("steerholm.updater.fetch_latest_tag",
+                            MagicMock(side_effect=AssertionError("no network when off")))
+        m._maybe_notify_update()
+        assert not hint.print.called
+
+    def test_a_hint_already_cached_stops_once_it_is_set_off(self, hint, monkeypatch, tmp_path):
+        import json
+        import time
+        m._update_cache_path().write_text(json.dumps({"checked_at": time.time(), "latest": "9.9.9"}))
+        m._remember_update_check(False)
+        m._maybe_notify_update()
+        assert not hint.print.called
+
+    def test_a_daemon_that_cannot_say_keeps_the_last_known(self, hint, monkeypatch):
+        import json
+        m._update_cache_path().write_text(json.dumps({"checked_at": 0, "check": False}))
+        self._daemon_says(monkeypatch, m.admin.DaemonNotRunning())
+        monkeypatch.setattr("steerholm.updater.fetch_latest_tag",
+                            MagicMock(side_effect=AssertionError("no network when off")))
+        m._maybe_notify_update()
+        assert not hint.print.called
+
+    def test_on_checks(self, hint, monkeypatch):
+        self._daemon_says(monkeypatch, True)
+        monkeypatch.setattr("steerholm.updater.fetch_latest_tag", lambda timeout=2.0: "v9.9.9")
+        m._maybe_notify_update()
+        assert "9.9.9" in hint.print.call_args[0][0]
 
 
 # ─── log --agent accepts a name or an id ────────────────────────────
@@ -1331,6 +1417,12 @@ class TestInstallerUndoesAnOldBinarysLibraryPath:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
+def _as_uid(stubs, uid):
+    """`id -u` says `uid` to the installer: Linux runs it as root."""
+    (stubs / "id").write_text(f'#!/bin/sh\n[ "$1" = -u ] && {{ echo {uid}; exit 0; }}\nexec /usr/bin/id "$@"\n')
+    (stubs / "id").chmod(0o755)
+
+
 class TestInstallerEndsAnOldUpdater:
     """`holm update` from 0.1.0 / 0.1.1 reads its modules from the very binary
     the installer replaces, so its next import after the swap died with
@@ -1351,9 +1443,13 @@ class TestInstallerEndsAnOldUpdater:
         # would stop and restart a developer's own Steerholm daemon.
         stubs = tmp_path / "stubs"
         stubs.mkdir()
-        for name, code in {"systemctl": 0, "launchctl": 0, "curl": 7}.items():
+        for name, code in {"systemctl": 0, "launchctl": 0, "curl": 7,
+                           # Linux: the installer runs itself again through sudo;
+                           # what that run does is the e2e job's.
+                           "sudo": 1 if fail_after_swap else 0}.items():
             (stubs / name).write_text(f"#!/bin/sh\nexit {code}\n")
             (stubs / name).chmod(0o755)
+        _as_uid(stubs, 1000)
         # The new binary: the installer itself never runs it.
         new = tmp_path / "pkg" / "holm"
         new.parent.mkdir()
@@ -1368,8 +1464,9 @@ class TestInstallerEndsAnOldUpdater:
         shutil.copy(Path(__file__).resolve().parents[2] / "scripts" / "install.sh", update_dir)
 
         env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI_")}
+        # The old updater passes the version it is installing.
         env.update(HOME=str(home), PATH=f"{stubs}:{env['PATH']}",
-                   STEERHOLM_LOCAL_ARCHIVE=str(archive))
+                   STEERHOLM_LOCAL_ARCHIVE=str(archive), STEERHOLM_VERSION="v9.9.9")
         if fail_after_swap:
             # Registering the service needs these directories; a file in the way
             # makes the install fail after the binary was swapped.
@@ -1390,7 +1487,7 @@ class TestInstallerEndsAnOldUpdater:
         parent, update_dir = self._run(tmp_path, inherited_archive=lambda b: b / "holm")
         assert parent.returncode == -signal.SIGTERM
         assert "UPDATER-CARRIED-ON" not in parent.stdout
-        assert "Updated Steerholm to" in parent.stdout
+        assert "Updated Steerholm to v9.9.9." in parent.stdout
         assert not update_dir.exists()       # it holds the installer; the updater cannot remove it
 
     def test_ends_it_too_when_the_install_fails_after_the_swap(self, tmp_path):
@@ -1416,6 +1513,43 @@ class TestInstallerEndsAnOldUpdater:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")
+def test_the_installer_asks_for_sudo_passing_on_what_it_reads(tmp_path):
+    import os
+    import subprocess
+    from pathlib import Path
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    calls = tmp_path / "sudo-calls"
+    (stubs / "sudo").write_text(f'#!/bin/sh\necho "$@" > "{calls}"\n')
+    (stubs / "sudo").chmod(0o755)
+    _as_uid(stubs, 1000)
+    script = Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
+    env.update(HOME=str(tmp_path), PATH=f"{stubs}:{env['PATH']}",
+               STEERHOLM_LOCAL_ARCHIVE="/tmp/a.tgz", STEERHOLM_VERSION="v9.9.9")
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls.read_text().split() == ["env", "STEERHOLM_LOCAL_ARCHIVE=/tmp/a.tgz",
+                                         "STEERHOLM_VERSION=v9.9.9", "bash", str(script)]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")
+def test_the_installer_piped_unelevated_says_to_use_sudo(tmp_path):
+    import os
+    import subprocess
+    from pathlib import Path
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    _as_uid(stubs, 1000)
+    script = Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
+    env.update(HOME=str(tmp_path), PATH=f"{stubs}:{env['PATH']}")
+    result = subprocess.run(["bash"], stdin=open(script), env=env, capture_output=True,
+                            text=True, timeout=60)
+    assert result.returncode != 0 and "| sudo bash" in result.stdout
+
+
 def test_the_installer_refuses_a_download_it_cannot_verify(tmp_path):
     # Every release publishes checksums.txt; failing to get it means the
     # download cannot be checked, and nothing may be stopped or installed.
@@ -1438,6 +1572,7 @@ def test_the_installer_refuses_a_download_it_cannot_verify(tmp_path):
         'while [ "$#" -gt 1 ]; do [ "$1" = "-o" ] && echo archive > "$2"; shift; done\n')
     for name in ("systemctl", "launchctl"):
         (stubs / name).write_text(f'#!/bin/sh\necho "$@" >> "{calls}"\n')
+    _as_uid(stubs, 0)                # Linux: as root, as the system install runs
     for f in stubs.iterdir():
         f.chmod(0o755)
 
@@ -1511,6 +1646,7 @@ class TestUnixInstallerReportsTheReleaseServer:
         stubs.mkdir()
         (stubs / "curl").write_text("#!/bin/sh\n" + curl_script)
         (stubs / "curl").chmod(0o755)
+        _as_uid(stubs, 0)            # Linux: as root, as the system install runs
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("_PYI_") and k != "STEERHOLM_VERSION"}
         env.update(HOME=str(tmp_path / "home"), PATH=f"{stubs}:{env['PATH']}")

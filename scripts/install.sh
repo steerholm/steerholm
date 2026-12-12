@@ -28,7 +28,6 @@ case ":${LD_LIBRARY_PATH:-}:" in
 esac
 
 REPO="steerholm/steerholm"
-SERVICE_NAME="steerholm"
 PLIST_FILE="${HOME}/Library/LaunchAgents/dev.steerholm.daemon.plist"
 INSTALL_DIR="${HOME}/.local/bin"
 
@@ -40,6 +39,26 @@ NC='\033[0m'
 info()  { echo -e "${GREEN}[+]${NC} $1"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
 error() { echo -e "${RED}[x]${NC} $1"; exit 1; }
+
+end_old_updater() {
+    # Frozen first: from here it cannot run a single instruction.
+    kill -STOP "$OLD_UPDATER" 2>/dev/null || return 0
+    if [ "$1" -eq 0 ]; then
+        # LATEST is the run that downloaded's; under sudo, the one that ran it.
+        echo "Updated Steerholm to ${LATEST:-${STEERHOLM_VERSION:-the new version}}."
+    fi
+    # Its temporary directory, which it would have removed; it holds this script.
+    case "$(dirname "$0")" in
+        */steerholm-update-*) rm -rf "$(dirname "$0")" ;;
+    esac
+    # SIGTERM while frozen, then continue: the signal is delivered before it runs
+    # anything, and 0.1.0 / 0.1.1 install no handler for it. A process ended by
+    # a signal cannot report success, so the shell shows "Terminated" (exit 143)
+    # — making it exit 0 would need ptrace, which Ubuntu and macOS forbid
+    # against a parent.
+    kill -TERM "$OLD_UPDATER" 2>/dev/null || true
+    kill -CONT "$OLD_UPDATER" 2>/dev/null || true
+}
 
 # ── 1. Detect platform ────────────────────────────────────────────
 
@@ -54,6 +73,28 @@ case "${OS}-${ARCH}" in
 esac
 
 info "Detected platform: ${PLATFORM}"
+
+# On Linux Steerholm is a system install: this runs as root. Run without it —
+# by `holm update`, or by hand — it runs itself again through sudo, with the
+# variables it reads (sudo passes on no others).
+if [ "$OS" = "Linux" ] && [ "$(id -u)" != 0 ]; then
+    [ -f "$0" ] || error "Run it as root: curl -fsSL https://steerholm.ai/install.sh | sudo bash"
+    info "Installing for the whole machine: asking for sudo."
+    # An update started from 0.1.0 or 0.1.1: see end_old_updater.
+    OLD_UPDATER=""
+    if [ -n "$OLD_UPDATER_ARCHIVE" ] && [ "$OLD_UPDATER_ARCHIVE" -ef "${INSTALL_DIR}/holm" ]; then
+        OLD_UPDATER="$PPID"
+    fi
+    rc=0
+    sudo env ${STEERHOLM_LOCAL_ARCHIVE:+STEERHOLM_LOCAL_ARCHIVE="$STEERHOLM_LOCAL_ARCHIVE"} \
+        ${STEERHOLM_VERSION:+STEERHOLM_VERSION="$STEERHOLM_VERSION"} \
+        ${STEERHOLM_NO_SERVICE:+STEERHOLM_NO_SERVICE="$STEERHOLM_NO_SERVICE"} \
+        bash "$0" || rc=$?
+    if [ -n "$OLD_UPDATER" ]; then
+        end_old_updater "$rc"
+    fi
+    exit "$rc"
+fi
 
 # ── 2. Obtain release archive (download, or use a local one) ───────
 
@@ -120,6 +161,26 @@ fi
 
 tar -xzf "${TMP_DIR}/release.tar.gz" -C "$TMP_DIR"
 
+# ── Linux: the system install ─────────────────────────────────────
+
+if [ "$OS" = "Linux" ]; then
+    SYSTEM_BIN="/usr/local/bin/holm"
+    # Atomic replace, as below: the running daemon keeps the old file.
+    cp "${TMP_DIR}/holm" "${SYSTEM_BIN}.new"
+    chmod 755 "${SYSTEM_BIN}.new"
+    mv -f "${SYSTEM_BIN}.new" "$SYSTEM_BIN"
+    info "Installed holm at ${SYSTEM_BIN}"
+    if [ -n "${STEERHOLM_NO_SERVICE:-}" ]; then
+        info "Skipping the services (STEERHOLM_NO_SERVICE set). Run the daemon with: holm serve"
+        exit 0
+    fi
+    # The machine: account, group, store, services — then the daemon's status.
+    "$SYSTEM_BIN" setup
+    exit $?
+fi
+
+# ── macOS: a per-user install ─────────────────────────────────────
+
 # ── 3. Stop the daemon ────────────────────────────────────────────
 
 # Stop before swapping the binary, not after. The unit is Restart=on-failure
@@ -172,18 +233,14 @@ confirm_daemon_started() {
     warn "Daemon did not answer on 127.0.0.1:4767 within 10s."
     # It upgrades the stored data before it opens its port, and says in its log
     # if that failed. Show the end of it rather than make the user go looking.
-    if [ "$OS" = "Linux" ] && command -v journalctl >/dev/null 2>&1; then
-        journalctl --user -u "$SERVICE_NAME" -n 10 --no-pager 2>/dev/null || true
-    elif [ -f "${HOME}/.steerholm/daemon.log" ]; then
+    if [ -f "${HOME}/.steerholm/daemon.log" ]; then
         tail -n 10 "${HOME}/.steerholm/daemon.log" 2>/dev/null || true
     fi
     warn "Check it with: holm status"
 }
 
 start_daemon() {
-    if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl --user start "$SERVICE_NAME" 2>/dev/null || true
-    elif [ "$OS" = "Darwin" ] && [ -f "$PLIST_FILE" ]; then
+    if [ -f "$PLIST_FILE" ]; then
         launchctl load "$PLIST_FILE" 2>/dev/null || true
     fi
 }
@@ -196,9 +253,7 @@ stop_daemon() {
     # The service manager directly, not the installed `holm stop`: that is the
     # OLD binary, which re-applies its bundled libraries before calling
     # systemctl — the failure the top of this script undoes for itself.
-    if [ "$OS" = "Linux" ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl --user stop "$SERVICE_NAME" 2>/dev/null || true
-    elif [ "$OS" = "Darwin" ] && [ -f "$PLIST_FILE" ]; then
+    if [ -f "$PLIST_FILE" ]; then
         launchctl unload "$PLIST_FILE" 2>/dev/null || true
     fi
     DAEMON_STOPPED=1
@@ -227,25 +282,6 @@ OLD_UPDATER=""
 if [ -n "$OLD_UPDATER_ARCHIVE" ] && [ "$OLD_UPDATER_ARCHIVE" -ef "${INSTALL_DIR}/holm" ]; then
     OLD_UPDATER="$PPID"
 fi
-
-end_old_updater() {
-    # Frozen first: from here it cannot run a single instruction.
-    kill -STOP "$OLD_UPDATER" 2>/dev/null || return 0
-    if [ "$1" -eq 0 ]; then
-        echo "Updated Steerholm to ${LATEST:-the new version}."
-    fi
-    # Its temporary directory, which it would have removed; it holds this script.
-    case "$(dirname "$0")" in
-        */steerholm-update-*) rm -rf "$(dirname "$0")" ;;
-    esac
-    # SIGTERM while frozen, then continue: the signal is delivered before it runs
-    # anything, and 0.1.0 / 0.1.1 install no handler for it. A process ended by
-    # a signal cannot report success, so the shell shows "Terminated" (exit 143)
-    # — making it exit 0 would need ptrace, which Ubuntu and macOS forbid
-    # against a parent.
-    kill -TERM "$OLD_UPDATER" 2>/dev/null || true
-    kill -CONT "$OLD_UPDATER" 2>/dev/null || true
-}
 
 # The daemon is deliberately down from here until step 5 starts it again. Any
 # abort in between — disk full, read-only HOME, Ctrl-C — would otherwise leave
@@ -301,38 +337,7 @@ if [ -n "${STEERHOLM_NO_SERVICE:-}" ]; then
     exit 0
 fi
 
-if [ "$OS" = "Linux" ]; then
-    UNIT_DIR="${HOME}/.config/systemd/user"
-    UNIT_FILE="${UNIT_DIR}/${SERVICE_NAME}.service"
-
-    mkdir -p "$UNIT_DIR"
-
-    cat > "$UNIT_FILE" <<EOF
-[Unit]
-Description=Steerholm Daemon
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=${HOLM_BIN} serve
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-EOF
-
-    systemctl --user daemon-reload
-    systemctl --user enable "$SERVICE_NAME"
-    # The daemon was stopped in step 3, so this is a plain start. `restart` is
-    # kept rather than `start` only so an interrupted stop cannot leave the old
-    # binary running — restarting an already-stopped unit just starts it.
-    systemctl --user restart "$SERVICE_NAME"
-
-    info "Registered systemd user service"
-    confirm_daemon_started
-
-elif [ "$OS" = "Darwin" ]; then
+if [ "$OS" = "Darwin" ]; then
     PLIST_DIR=$(dirname "$PLIST_FILE")
 
     mkdir -p "$PLIST_DIR"

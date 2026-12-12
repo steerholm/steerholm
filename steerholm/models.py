@@ -94,6 +94,13 @@ class AuditSettings(BaseModel):
     )
 
 
+class UpdateSettings(BaseModel):
+    """Whether `holm` looks for new releases on its own, for everyone on this
+    machine. `STEERHOLM_NO_UPDATE_CHECK` turns it off for one person."""
+
+    check: bool = Field(default=True, description="Look for new releases once a day")
+
+
 class Config(BaseModel):
     # Reject unknown keys rather than dropping them. These models are parsed from
     # files on disk, and pydantic's default would silently discard anything it did
@@ -106,3 +113,5 @@ class Config(BaseModel):
     agents: Dict[str, Agent] = Field(default_factory=dict)
     # Absent in configs written before retention was configurable; defaults apply.
     audit: AuditSettings = Field(default_factory=AuditSettings)
+    # Absent in configs written before the check could be turned off.
+    updates: UpdateSettings = Field(default_factory=UpdateSettings)

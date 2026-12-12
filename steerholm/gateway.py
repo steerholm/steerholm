@@ -648,6 +648,8 @@ class SteerholmGateway:
             "log": self._admin_log,
             "log_follow": self._admin_log_follow,
             "log_set": self._admin_log_set,
+            "update_config": self._admin_update_config,
+            "update_set": self._admin_update_set,
         }
 
     def _apply_server_changes(self) -> dict:
@@ -854,6 +856,16 @@ class SteerholmGateway:
             raise ValueError("Stopped following: decisions came faster than they were read.")
         finally:
             self._log_followers.discard(queue)
+
+    async def _admin_update_config(self, caller: str, args: dict) -> dict:
+        return {"check": self.config_manager.config.updates.check}
+
+    async def _admin_update_set(self, caller: str, args: dict) -> dict:
+        check = args.get("check")
+        if not isinstance(check, bool):
+            raise ValueError("'check' must be true or false.")
+        self.config_manager.set_update_check(check)
+        return {"check": check}
 
     async def _admin_log_set(self, caller: str, args: dict) -> dict:
         audit = self.config_manager.set_audit_settings(

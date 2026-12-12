@@ -43,7 +43,7 @@ def _root(
         return
     # The CLI reads no stored data: a daemon that cannot use it says why, to
     # every command (gateway.run_daemon).
-    if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner", "install"):
+    if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner", "setup"):
         return
     ctx.call_on_close(_maybe_notify_update)
 
@@ -60,6 +60,23 @@ def _user_cache_dir() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Caches" / "Steerholm"
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "steerholm"
+
+
+def _remember_update_check(check: bool) -> None:
+    """The machine's setting, as this person's next check would read it: set
+    now, so the hint stops at once rather than at the next daily refresh."""
+    import json
+    path = _update_cache_path()
+    try:
+        cache = json.loads(path.read_text())
+    except Exception:
+        cache = {}
+    cache["check"] = check
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_atomic(path, json.dumps(cache))
+    except Exception:
+        pass
 
 
 def _maybe_notify_update() -> None:
@@ -82,19 +99,27 @@ def _maybe_notify_update() -> None:
 
     now = time.time()
     latest = cache.get("latest")
+    check = cache.get("check", True)
     if now - cache.get("checked_at", 0) > _UPDATE_CHECK_INTERVAL:
-        # Refresh once per interval; on failure, back off for the full interval.
+        # The machine's setting first, from the daemon; the last one known
+        # when it cannot say.
         try:
-            latest = fetch_latest_tag(timeout=2.0).lstrip("v")
+            check = admin.request("update_config")["check"]
         except Exception:
-            latest = cache.get("latest")
+            pass
+        # Refresh once per interval; on failure, back off for the full interval.
+        if check:
+            try:
+                latest = fetch_latest_tag(timeout=2.0).lstrip("v")
+            except Exception:
+                latest = cache.get("latest")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            write_atomic(path, json.dumps({"checked_at": now, "latest": latest}))
+            write_atomic(path, json.dumps({"checked_at": now, "latest": latest, "check": check}))
         except Exception:
             pass
 
-    if latest and is_newer(latest, __version__):
+    if check and latest and is_newer(latest, __version__):
         err_console.print(
             f"[yellow]A new release of Steerholm is available:[/yellow] "
             f"{__version__} -> {latest}. Run [bold]holm update[/bold]."
@@ -173,14 +198,23 @@ def version():
     console.print(__version__)
 
 
-@app.command()
+# `update` is a group so it can carry `update config` / `update set`, as `log`
+# does, and still runs bare (`holm update`, `holm update --check`).
+update_app = typer.Typer(invoke_without_command=True)
+app.add_typer(update_app, name="update")
+
+
+@update_app.callback(invoke_without_command=True)
 def update(
+    ctx: typer.Context,
     tag: Optional[str] = typer.Option(None, help="Release tag to install (default: latest)"),
     check: bool = typer.Option(False, "--check", help="Check for updates without installing"),
     force: bool = typer.Option(False, "--force", help="Reinstall the selected version even if it is not newer"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Install without confirmation"),
 ):
     """Update Steerholm from a GitHub release (latest by default)."""
+    if ctx.invoked_subcommand is not None:
+        return
     try:
         info = update_binary(tag=tag, check_only=True, force=force)
     except UpdateError as e:
@@ -220,6 +254,39 @@ def update(
     sys.stdout.write(line)
     sys.stdout.flush()
     os._exit(code)
+
+
+@update_app.command("config")
+def update_config():
+    """Show whether Steerholm looks for new releases on its own.
+
+    Read-only — change it with `holm update set`.
+    """
+    check = _ask_daemon("update_config")["check"]
+    console.print("[bold]Updates[/bold]")
+    console.print(f"  Check for new releases:  {'on (once a day)' if check else 'off'}")
+    console.print("\n[dim]Change it with [bold]holm update set[/bold], e.g. "
+                  "[bold]holm update set --check off[/bold].[/dim]")
+
+
+@update_app.command("set")
+def update_set(
+    check: Optional[str] = typer.Option(
+        None, "--check", help="Look for new releases once a day: on or off"),
+):
+    """Change whether Steerholm looks for new releases on its own, for
+    everyone on this machine. One person can turn it off for themselves with
+    STEERHOLM_NO_UPDATE_CHECK=1. See the current value with `holm update config`.
+
+    Examples:
+      holm update set --check off
+    """
+    if check not in ("on", "off"):
+        console.print("[bold red]Error:[/bold red] Give --check on or --check off.")
+        raise typer.Exit(code=1)
+    _ask_daemon("update_set", check=check == "on")
+    _remember_update_check(check == "on")
+    console.print(f"[bold green]Checking for new releases is {check}.[/bold green]")
 
 
 # ─── Servers ─────────────────────────────────────────────────────────
@@ -493,21 +560,22 @@ def serve(
     asyncio.run(run_daemon(serve_host, serve_port))
 
 
-@app.command("install", hidden=True)
-def install_command():
+@app.command("setup", hidden=True)
+def setup_command():
     """Set the machine up for this build: run by the install scripts and
     `holm update`, elevated, on every install and upgrade."""
     from .config import system_store
-    from .install import install, is_elevated
+    from .machine import is_elevated, services, setup
     from .migrations.per_user_install import Moved
     if not is_elevated():
-        how = "from an elevated prompt" if os.name == "nt" else "as root: sudo holm install"
+        how = "from an elevated prompt" if os.name == "nt" else "as root: sudo holm setup"
         err_console.print(f"[bold red]Error:[/bold red] Run this {how}.")
         raise typer.Exit(code=1)
     try:
-        moved = install(system_store())
+        moved, joined = setup(system_store())
     except Exception as e:
-        err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
+        err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))} "
+                          f"Run it again to finish.")
         raise typer.Exit(code=1)
     if isinstance(moved, str):
         console.print(f"[yellow]{escape(moved)}[/yellow]")
@@ -519,6 +587,30 @@ def install_command():
             console.print(f"[yellow]The keys of {escape(', '.join(moved.without_key))} were in "
                           f"your keyring and could not be carried. Reissue them with "
                           f"[bold]holm rotate agent <name>[/bold].[/yellow]")
+    if services():
+        _report_daemon()
+    if joined:
+        console.print(f"[yellow]You were added to the {admin.GROUP} group. Sign out and "
+                      f"back in (or open a new login shell) to use Steerholm.[/yellow]")
+
+
+def _report_daemon() -> None:
+    """The daemon's status once its service is started: running, or why not."""
+    import time
+    for _ in range(40):
+        try:
+            admin.request("ping")
+            console.print("[bold green]Steerholm is running.[/bold green]")
+            return
+        except admin.AdminError as e:
+            err_console.print(f"[bold red]The daemon is running but cannot serve:[/bold red] "
+                              f"{escape(str(e))}")
+            raise typer.Exit(code=1)
+        except admin.DaemonNotRunning:
+            time.sleep(0.5)
+    err_console.print("[bold red]The daemon did not start.[/bold red] "
+                      "See: journalctl -u steerholm")
+    raise typer.Exit(code=1)
 
 
 @app.command("spawner", hidden=True)
@@ -597,7 +689,7 @@ def start():
     import sys
 
     if sys.platform == "linux":
-        subprocess.run(["systemctl", "--user", "start", "steerholm"], check=True, env=child_env())
+        _systemctl("start", "steerholm")
     elif sys.platform == "darwin":
         plist = f"{Path.home()}/Library/LaunchAgents/dev.steerholm.daemon.plist"
         subprocess.run(["launchctl", "load", plist], check=True, env=child_env())
@@ -628,6 +720,16 @@ def start():
     console.print("[bold green]Daemon started.[/bold green]")
 
 
+def _systemctl(*args: str) -> None:
+    """The system install's services: as root, asking for it with sudo."""
+    import subprocess
+    command = ["systemctl", *args]
+    if os.geteuid() != 0:
+        command = ["sudo", *command]
+    if subprocess.run(command, env=child_env()).returncode != 0:
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def stop():
     """Stop the Steerholm daemon via the platform service manager."""
@@ -635,7 +737,7 @@ def stop():
     import sys
 
     if sys.platform == "linux":
-        subprocess.run(["systemctl", "--user", "stop", "steerholm"], check=True, env=child_env())
+        _systemctl("stop", "steerholm", "steerholm-spawner")
     elif sys.platform == "darwin":
         plist = f"{Path.home()}/Library/LaunchAgents/dev.steerholm.daemon.plist"
         subprocess.run(["launchctl", "unload", plist], check=True, env=child_env())
@@ -686,7 +788,9 @@ def status():
         console.print("[bold green]Daemon is running.[/bold green]")
         return
     except admin.AdminError as e:
-        if str(e) == admin.NOT_ALLOWED:          # about the caller, not the daemon
+        # About the caller, not the daemon: kept out by the OS, or by the
+        # daemon's own check of the account database.
+        if isinstance(e, admin.NotAllowed) or str(e) == admin.NOT_ALLOWED:
             err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
         else:
             err_console.print(f"[bold red]The daemon is running but cannot serve:[/bold red] "
@@ -697,7 +801,7 @@ def status():
 
     if sys.platform == "linux":
         result = subprocess.run(
-            ["systemctl", "--user", "is-active", "steerholm"],
+            ["systemctl", "is-active", "steerholm"],
             capture_output=True, text=True, env=child_env(),
         )
         state = result.stdout.strip()

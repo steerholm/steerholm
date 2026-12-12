@@ -1,14 +1,19 @@
-"""One-off of `holm install`: a per-user install's state moves into the system store.
+"""One-off of `holm setup`: a per-user install becomes the system install.
+
+The person's own daemon is retired first — its service stopped and removed,
+with the old `holm` it ran — whether or not their state moves: it would hold
+the daemon's port, and the old CLI would come first on their PATH. Then their
+state moves into the system store.
 
 For machines that had the per-user install (0.1.2 and earlier): the daemon ran
-as the person, from their own folder. `holm install` runs elevated, so it finds
+as the person, from their own folder. `holm setup` runs elevated, so it finds
 that person itself — the account that ran sudo, or on Windows the elevated
 session's own account — and moves only their state, and only into a store that
 is empty: anything in it means the system install has a history of its own.
 Everything moved is theirs: every server and agent records them as
 owner, so the servers keep running as them.
 
-This collects only what `holm install` alone can know — who the person is —
+This collects only what `holm setup` alone can know — who the person is —
 and leaves the state's shape as it was: the daemon upgrades it when it starts,
 as it does any state. The owners written here survive that (m0003 leaves an
 owner already set alone).
@@ -16,7 +21,7 @@ owner already set alone).
 The person's folder is first renamed `….moving`, claiming it before anything
 changes; the state is copied into a staging folder inside the store, given its
 owners, and only then moved in; the folder is then renamed `….imported` and
-kept, so nothing is lost. Any failure fails `holm install`, and running it
+kept, so nothing is lost. Any failure fails `holm setup`, and running it
 again finishes the move from `….moving`.
 
 Agent keys from before 0.1.2 were in the person's keyring, which the service
@@ -29,6 +34,8 @@ with a release note.
 import json
 import os
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
@@ -60,6 +67,7 @@ def run(store: Path) -> Union[Moved, str, None]:
         return ("No per-user install was looked for: run this through sudo, or elevated "
                 "from your own account, to move yours.")
     identity, folder = person
+    _retire_per_user_daemon(identity, folder.parent)
     claimed = folder.with_name(folder.name + ".moving")
     if not claimed.exists():                                # else: a move that stopped part way
         if not (folder / "config.json").exists():
@@ -84,7 +92,7 @@ def run(store: Path) -> Union[Moved, str, None]:
 
 
 def invoking_person() -> Optional[Tuple[str, Path]]:
-    """The person who ran `holm install` and their per-user folder, or None
+    """The person who ran `holm setup` and their per-user folder, or None
     when no person did (a root shell, `su`, configuration management)."""
     from ..admin import is_system_account, own_identity
     if os.name == "nt":
@@ -101,6 +109,38 @@ def invoking_person() -> Optional[Tuple[str, Path]]:
     except KeyError:
         return None
     return f"uid:{uid}", Path(home) / ".steerholm"
+
+
+def _retire_per_user_daemon(identity: str, home: Path) -> None:
+    """Stop and remove the person's own daemon service and the `holm` it ran.
+    Linux: a systemd user unit, stopped through their own service manager
+    (`systemctl --user -M` needs systemd 248; Ubuntu 20.04 has 245)."""
+    if not sys.platform.startswith("linux"):
+        return
+    import pwd
+    uid = int(identity[4:])
+    unit = home / ".config" / "systemd" / "user" / "steerholm.service"
+    if unit.exists():
+        as_person = ["runuser", "-u", pwd.getpwuid(uid).pw_name, "--",
+                     "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "systemctl", "--user"]
+        # Fails when their service manager is not running, and then neither
+        # is the daemon it runs.
+        subprocess.run(as_person + ["disable", "--now", "steerholm"], capture_output=True)
+        unit.unlink()
+        subprocess.run(as_person + ["daemon-reload"], capture_output=True)
+    old = home / ".local" / "bin" / "holm"
+    if _is_executable_file(old):
+        old.unlink()
+
+
+def _is_executable_file(path: Path) -> bool:
+    """The per-user install's `holm`: a frozen build, an executable file. A
+    script there is `pip install --user`'s, not the install's."""
+    try:
+        with path.open("rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
 
 
 def _move(source: Path, identity: str, store: Path) -> None:

@@ -35,13 +35,12 @@ from anyio.abc import SocketAttribute, UNIXSocketStream
 from pydantic import BaseModel, Field
 
 from .accountenv import AccountEnvError, account_env, run_as
-from .config import FIRST_USER_UID
+from .config import FIRST_USER_UID, system_runtime
 from .admin import _peer_uid
 
 logger = logging.getLogger("steerholm.spawner")
 
-DEFAULT_SOCKET = ("/var/run/steerholm/spawner.sock" if sys.platform == "darwin"
-                  else "/run/steerholm/spawner.sock")
+DEFAULT_SOCKET = str(system_runtime() / "spawner.sock")
 # How long a server has to exit once its input has closed, then to end once it
 # is asked to: the MCP SDK's own figures.
 STOP_GRACE = 2.0

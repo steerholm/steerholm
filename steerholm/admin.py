@@ -45,6 +45,10 @@ class AdminError(Exception):
     """The daemon refused or failed a request; the message says why."""
 
 
+class NotAllowed(AdminError):
+    """The caller may not use the daemon: the reason is about them."""
+
+
 class ChannelInUse(Exception):
     """Another daemon already serves the admin channel."""
 
@@ -55,17 +59,30 @@ GROUP = "steerholm"            # on Windows too: group names there ignore case
 _ADMINISTRATORS = "S-1-5-32-544"
 _SYSTEM = "S-1-5-18"
 _LOCAL_SERVICE = _config._LOCAL_SERVICE
+JOINED_AFTER_SIGN_IN = (f"You were added to the {GROUP} group after this session started. "
+                        f"Sign out and back in (or open a new login shell) to use Steerholm.")
 NOT_ALLOWED = (f"Only members of the {GROUP} group can use Steerholm on this machine. "
                f"Ask an administrator to add you.")
 
 
 def socket_path():
+    """Where this daemon serves: the system install's in the system runtime
+    folder, any other in its own folder."""
+    if _config.is_steerholm_service(own_identity()):
+        return _config.system_runtime() / "admin.sock"
     return _config.CONFIG_DIR / "admin.sock"
+
+
+def daemon_socket():
+    """Where the CLI finds the daemon: the system install's whenever the
+    machine has it, else the caller's own (`holm serve`)."""
+    system = _config.system_runtime()
+    return system / "admin.sock" if system.is_dir() else socket_path()
 
 
 def channel_name() -> str:
     """Where the admin channel lives, for messages."""
-    return PIPE_NAME if os.name == "nt" else str(socket_path())
+    return PIPE_NAME if os.name == "nt" else str(daemon_socket())
 
 
 # ── who is on the other end ─────────────────────────────────────────
@@ -553,12 +570,27 @@ def _open_channel():
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(REQUEST_TIMEOUT)
         try:
-            sock.connect(str(socket_path()))
+            sock.connect(str(daemon_socket()))
         except (FileNotFoundError, ConnectionRefusedError):
             raise DaemonNotRunning()
         except PermissionError:
-            raise AdminError(NOT_ALLOWED) from None
+            raise NotAllowed(_refusal()) from None
         yield (lambda: sock.recv(65536)), sock.sendall
+
+
+def _refusal() -> str:
+    """Why the OS kept this caller out. The group is part of a session's
+    sign-in, so someone added since signs in again before it counts."""
+    try:
+        import grp
+        import pwd
+        group = grp.getgrnam(GROUP)
+        if (pwd.getpwuid(os.getuid()).pw_name in group.gr_mem
+                and group.gr_gid not in os.getgroups()):
+            return JOINED_AFTER_SIGN_IN
+    except KeyError:
+        pass
+    return NOT_ALLOWED
 
 
 def _open_pipe():
@@ -571,7 +603,7 @@ def _open_pipe():
         except FileNotFoundError:
             raise DaemonNotRunning()
         except PermissionError:
-            raise AdminError(NOT_ALLOWED) from None
+            raise NotAllowed(NOT_ALLOWED) from None
         except OSError:
             if attempt == _PIPE_ATTEMPTS - 1 or not _wait_for_pipe():
                 raise

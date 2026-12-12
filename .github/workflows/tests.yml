@@ -257,12 +257,50 @@ jobs:
           path: allure-results
           if-no-files-found: ignore
 
+  # A person's per-user install of each released version, in use, upgraded to
+  # this build the way they would: through their own `holm update`, and through
+  # the documented `curl … | sudo bash`. Every released updater is pinned to
+  # github.com, so a stand-in answers for it (tests/ci/github_standin.py).
+  upgrade-linux:
+    needs: build
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.1.0", "0.1.1", "0.1.2"]
+        route: [update, script]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install scenario deps
+        run: pip install -e ".[dev]"
+      - uses: actions/download-artifact@v4
+        with:
+          name: steerholm-linux-x64
+      - name: Upgrade from ${{ matrix.version }} via ${{ matrix.route }}
+        env:
+          VERSION: ${{ matrix.version }}
+          ROUTE: ${{ matrix.route }}
+          ARCHIVE: ${{ github.workspace }}/steerholm-linux-x64.tar.gz
+          OSNAME: Linux
+          PLATFORM: linux-x64
+        run: bash tests/ci/upgrade_linux.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: allure-results-upgrade-${{ matrix.version }}-${{ matrix.route }}
+          path: allure-results
+          if-no-files-found: ignore
+
   # Generate this run's Allure 3 report, publish it under runs/<run-number>/ on
   # the gh-pages branch (keeping prior runs), and regenerate the landing page.
   # Dispatch-only: PRs run the suite as validation but do not publish.
   report:
     if: github.event_name == 'workflow_dispatch'
-    needs: [tests, spawner-root, e2e-protocol, e2e-installed]
+    needs: [tests, spawner-root, e2e-protocol, e2e-installed, upgrade-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

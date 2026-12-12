@@ -94,6 +94,8 @@ def _private_admin_channel(monkeypatch):
         return
     directory = Path(tempfile.mkdtemp(prefix="holm", dir="/tmp"))
     monkeypatch.setattr(admin, "socket_path", lambda: directory / "admin.sock")
+    # Never the machine's system install, if it has one.
+    monkeypatch.setattr(admin._config, "system_runtime", lambda: directory / "no-system-install")
     yield
     shutil.rmtree(directory, ignore_errors=True)
 

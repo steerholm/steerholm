@@ -1,4 +1,4 @@
-"""`holm install` and its per-user move, on the state the released per-user
+"""`holm setup` and its per-user move, on the state the released per-user
 installs really left (tests/fixtures/per_user, written by the published
 binaries: scripts/make_per_user_fixtures.sh).
 
@@ -16,7 +16,7 @@ import pytest
 from typer.testing import CliRunner
 
 import steerholm.config as config_mod
-from steerholm import install, migrations
+from steerholm import machine, migrations
 from steerholm.main import app
 from steerholm.migrations import per_user_install
 
@@ -229,18 +229,19 @@ class TestInvokingPersonWindows:
         assert per_user_install.invoking_person() is None
 
 
-class TestInstall:
+class TestSetup:
     runner = CliRunner()
 
     @pytest.fixture
     def elevated(self, monkeypatch, store):
-        monkeypatch.setattr(install, "is_elevated", lambda: True)
+        monkeypatch.setattr(machine, "is_elevated", lambda: True)
+        monkeypatch.setattr(machine, "services", lambda: None)       # the OS's part: its own tests
         monkeypatch.setattr(config_mod, "system_store", lambda: store)
 
     def test_refused_unless_elevated(self, monkeypatch, store):
-        monkeypatch.setattr(install, "is_elevated", lambda: False)
+        monkeypatch.setattr(machine, "is_elevated", lambda: False)
         monkeypatch.setattr(config_mod, "system_store", lambda: store)
-        result = self.runner.invoke(app, ["install"])
+        result = self.runner.invoke(app, ["setup"])
         assert result.exit_code == 1 and "Run this" in result.output
         assert list(store.iterdir()) == []
 
@@ -248,17 +249,22 @@ class TestInstall:
         from steerholm import __version__
         source, _ = _per_user(tmp_path, VERSIONS[0])
         person(source)
-        result = self.runner.invoke(app, ["install"])
+        result = self.runner.invoke(app, ["setup"])
         assert result.exit_code == 0, result.output
         assert "Moved 2 server(s) and 2 agent(s)" in result.output
         assert "coder, reviewer" in result.output and "holm rotate agent" in result.output
-        assert (store / install.VERSION_FILE).read_text() == __version__ + "\n"
+        assert (store / machine.VERSION_FILE).read_text() == __version__ + "\n"
+
+    def test_says_when_it_added_them_to_the_group(self, elevated, monkeypatch):
+        monkeypatch.setattr(machine, "setup", lambda store: (None, True))
+        result = self.runner.invoke(app, ["setup"])
+        assert result.exit_code == 0 and "Sign out and" in result.output
 
     def test_running_it_again_changes_nothing(self, elevated, tmp_path, store, person):
         source, _ = _per_user(tmp_path, VERSIONS[-1])
         person(source)
-        assert self.runner.invoke(app, ["install"]).exit_code == 0
+        assert self.runner.invoke(app, ["setup"]).exit_code == 0
         before = {p: p.read_bytes() for p in store.rglob("*") if p.is_file()}
-        result = self.runner.invoke(app, ["install"])
+        result = self.runner.invoke(app, ["setup"])
         assert result.exit_code == 0 and result.output == ""
         assert {p: p.read_bytes() for p in store.rglob("*") if p.is_file()} == before

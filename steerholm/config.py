@@ -82,6 +82,12 @@ def system_store() -> Path:
     return Path("/var/lib/steerholm")
 
 
+def system_runtime() -> Path:
+    """The system install's sockets on Linux and macOS: the spawner's, and the
+    admin channel its daemon serves."""
+    return Path("/var/run/steerholm" if sys.platform == "darwin" else "/run/steerholm")
+
+
 def _get_config_dir() -> Path:
     """Where the state is: STEERHOLM_CONFIG_DIR when set (a separate daemon for
     testing); the system store for the system install's daemon; the account's
@@ -469,6 +475,10 @@ class ConfigManager:
             if max_age_days is not None:
                 config.audit.max_age_days = max_age_days
         return self.config.audit
+
+    def set_update_check(self, check: bool) -> None:
+        with self._change() as config:
+            config.updates.check = check
 
     def remove_server(self, name: str) -> Tuple[List[str], List[str]]:
         """Remove a server and every grant on it. Returns the agents whose grants

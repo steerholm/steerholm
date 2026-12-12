@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 3 (Linux/macOS): simulate the real end-user flow against the built binary.
+# Stage 3 (macOS; Linux: e2e_system_linux.sh): simulate the real end-user flow against the built binary.
 #   build check -> run install.sh WITH service -> verify the service-managed
 #   daemon is answering -> configure through it -> live usage test -> re-run install over
 #   the running daemon (self-update regression) -> uninstall + verify.
@@ -8,6 +8,11 @@
 #
 # Env: ARCHIVE (path to the release tarball), OSNAME (Linux|macOS), PLATFORM.
 set -uo pipefail
+
+# Linux has the system install: its own flow.
+if [ "$OSNAME" = "Linux" ]; then
+  exec bash tests/ci/e2e_system_linux.sh
+fi
 
 AR="allure-results"
 mkdir -p "$AR"
@@ -33,14 +38,7 @@ export PYTHON_KEYRING_BACKEND=keyrings.alt.file.PlaintextKeyring
 # configure step, or it can't verify the token (401). Service managers do not
 # inherit this shell's env, so inject it into the platform manager. CI-headless
 # only: real users share one in-session OS keyring across configure and daemon.
-if [ "$OSNAME" = "Linux" ]; then
-  # No login session on CI; linger gives this user a systemd manager so the real
-  # --user unit runs (simulating a logged-in user).
-  XDG_RUNTIME_DIR="/run/user/$(id -u)"
-  export XDG_RUNTIME_DIR
-  loginctl enable-linger "$USER" || true
-  systemctl --user set-environment PYTHON_KEYRING_BACKEND="$PYTHON_KEYRING_BACKEND" || true
-elif [ "$OSNAME" = "macOS" ]; then
+if [ "$OSNAME" = "macOS" ]; then
   # launchd agents don't inherit the step env; setenv before install loads it.
   launchctl setenv PYTHON_KEYRING_BACKEND "$PYTHON_KEYRING_BACKEND" || true
 fi
@@ -100,15 +98,8 @@ if [ "$up" = 1 ]; then
   done
   if [ "$reup" != 1 ]; then
     echo "DIAG: daemon did not rebind 4767 within 60s after the update"
-    if [ "$OSNAME" = "Linux" ]; then
-      echo "-- who holds :4767 --"; ss -tlnp 2>/dev/null | grep -E ':4767' || echo "(nothing listening on 4767)"
-      echo "-- holm processes --"; ps -eo pid,ppid,etimes,cmd 2>/dev/null | grep -iE 'holm|steerholm' | grep -v grep || echo "(no holm processes)"
-      systemctl --user status steerholm --no-pager -l 2>&1 | tail -20 || true
-      journalctl --user -u steerholm --no-pager -n 25 2>&1 | tail -25 || true
-    else
-      launchctl list 2>&1 | grep -i steerholm || true
-      tail -n 25 "$HOME/.steerholm/daemon.log" 2>&1 || true
-    fi
+    launchctl list 2>&1 | grep -i steerholm || true
+    tail -n 25 "$HOME/.steerholm/daemon.log" 2>&1 || true
   fi
   # inode must change: proves an atomic rename, not an in-place cp (same inode).
   if [ "$install_rc" = 0 ] && [ -n "$ino_before" ] && [ "$ino_before" != "$ino_after" ] && [ "$reup" = 1 ]; then
