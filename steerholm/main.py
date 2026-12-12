@@ -724,7 +724,7 @@ def _systemctl(*args: str) -> None:
     """The system install's services: as root, asking for it with sudo."""
     import subprocess
     command = ["systemctl", *args]
-    if os.geteuid() != 0:
+    if getattr(os, "geteuid", lambda: 0)() != 0:
         command = ["sudo", *command]
     if subprocess.run(command, env=child_env()).returncode != 0:
         raise typer.Exit(code=1)

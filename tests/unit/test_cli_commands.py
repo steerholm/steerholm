@@ -1416,13 +1416,13 @@ class TestInstallerUndoesAnOldBinarysLibraryPath:
         assert out.endswith("|0")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
 def _as_uid(stubs, uid):
     """`id -u` says `uid` to the installer: Linux runs it as root."""
     (stubs / "id").write_text(f'#!/bin/sh\n[ "$1" = -u ] && {{ echo {uid}; exit 0; }}\nexec /usr/bin/id "$@"\n')
     (stubs / "id").chmod(0o755)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
 class TestInstallerEndsAnOldUpdater:
     """`holm update` from 0.1.0 / 0.1.1 reads its modules from the very binary
     the installer replaces, so its next import after the swap died with
@@ -1512,7 +1512,6 @@ class TestInstallerEndsAnOldUpdater:
         assert "UPDATER-CARRIED-ON" in parent.stdout
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")
 def test_the_installer_asks_for_sudo_passing_on_what_it_reads(tmp_path):
     import os
@@ -1550,6 +1549,7 @@ def test_the_installer_piped_unelevated_says_to_use_sudo(tmp_path):
     assert result.returncode != 0 and "| sudo bash" in result.stdout
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
 def test_the_installer_refuses_a_download_it_cannot_verify(tmp_path):
     # Every release publishes checksums.txt; failing to get it means the
     # download cannot be checked, and nothing may be stopped or installed.
