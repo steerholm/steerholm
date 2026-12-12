@@ -1,0 +1,1 @@
+INFO     steerholm:gateway.py:985 Listening on http://127.0.0.1:0/mcp

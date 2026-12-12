@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:440 Routing tool 'read_file' to server 'test-server'
+INFO     steerholm:gateway.py:440 Routing tool 'git_status' to server 'git'
