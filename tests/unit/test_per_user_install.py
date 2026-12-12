@@ -1,0 +1,264 @@
+"""`holm install` and its per-user move, on the state the released per-user
+installs really left (tests/fixtures/per_user, written by the published
+binaries: scripts/make_per_user_fixtures.sh).
+
+The move runs as another account than the one that wrote the state, as it does
+on a machine: the person's keyring is not the one this test process sees (the
+suite's keyring is an empty in-memory one, tests/conftest.py)."""
+import json
+import os
+import shutil
+import stat
+from pathlib import Path
+
+import bcrypt
+import pytest
+from typer.testing import CliRunner
+
+import steerholm.config as config_mod
+from steerholm import install, migrations
+from steerholm.main import app
+from steerholm.migrations import per_user_install
+
+FIXTURES = Path(__file__).parent.parent / "fixtures" / "per_user"
+VERSIONS = sorted(p.name for p in FIXTURES.iterdir())
+ME = "S-1-5-21-1-2-3-1001" if os.name == "nt" else f"uid:{os.getuid()}"
+
+
+@pytest.fixture
+def store(tmp_path):
+    path = tmp_path / "system" / "store"
+    path.mkdir(parents=True)
+    path.chmod(0o700)                                        # as the machine's desired state makes it
+    return path
+
+
+def _per_user(tmp_path, version):
+    """The person's per-user folder, as `version` left it."""
+    source = tmp_path / "home" / ".steerholm"
+    shutil.copytree(FIXTURES / version / ".steerholm", source)
+    keys = dict(line.split() for line in (FIXTURES / version / "keys").read_text().splitlines())
+    return source, keys
+
+
+@pytest.fixture
+def person(monkeypatch):
+    def as_person(source):
+        monkeypatch.setattr(per_user_install, "invoking_person", lambda: (ME, source))
+    return as_person
+
+
+def _manager(monkeypatch, store):
+    monkeypatch.setattr(config_mod, "CONFIG_DIR", store)
+    monkeypatch.setattr(config_mod, "CONFIG_FILE", store / "config.json")
+    monkeypatch.setattr(config_mod, "POLICIES_DIR", store / "policies")
+    return config_mod.ConfigManager()
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_each_release_moves_whole(version, tmp_path, store, person, monkeypatch):
+    source, keys = _per_user(tmp_path, version)
+    person(source)
+    shape = migrations.resolve_version(migrations.MigrationStore(source))
+    moved = per_user_install.run(store)
+    assert migrations.resolve_version(migrations.MigrationStore(store)) == shape  # the daemon's to upgrade
+    migrations.run(store)                                    # as the daemon does when it starts
+
+    assert (moved.servers, moved.agents) == (2, 2)
+    assert moved.kept_at == source.with_name(".steerholm.imported") and moved.kept_at.exists()
+    assert not source.exists()
+    assert migrations.resolve_version(migrations.MigrationStore(store)) == migrations.CURRENT_VERSION
+    assert not (store / per_user_install.STAGING).exists()
+
+    manager = _manager(monkeypatch, store)
+    git, api = manager.get_server("git"), manager.get_server("api")
+    assert git.command == "uvx mcp-server-git" and api.url == "http://127.0.0.1:9000/mcp"
+    if version != "0.1.0":                                   # --env came in 0.1.1
+        assert git.env == {"GIT_AUTHOR_NAME": "ana"}
+    entries = [git, api, manager.get_agent("coder"), manager.get_agent("reviewer")]
+    assert {e.owner.id for e in entries} == {ME}
+
+    coder = manager.load_policy("coder")
+    rules = coder.permissions[git.id]
+    assert [r.name for r in rules] == ["git_*"]
+    assert [(p.arg_name, p.pattern) for p in rules[0].policies] == [("repo_path", "/home/ana/**")]
+    assert api.id in manager.load_policy("reviewer").permissions
+
+    if version >= "0.1.2":                                   # the key hash was in config.json
+        assert moved.without_key == []
+        for name, key in keys.items():
+            assert bcrypt.checkpw(key.encode(), manager.get_agent(name).key_hash.encode())
+    else:                                                    # in the person's keyring
+        assert moved.without_key == ["coder", "reviewer"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes; Windows inherits the store's access list")
+def test_the_moved_files_are_the_store_owners_alone(tmp_path, store, person):
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    os.chmod(source / "config.json", 0o644)
+    person(source)
+    per_user_install.run(store)
+    for folder, _, files in os.walk(store):
+        assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700, folder
+        assert os.stat(folder).st_uid == store.stat().st_uid
+        for name in files:
+            assert stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode) == 0o600, name
+
+
+def test_the_audit_log_moves_and_the_per_user_files_do_not(tmp_path, store, person):
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    (source / "events-000001.jsonl").write_text('{"decision": "allowed"}\n')
+    (source / "daemon.log").write_text("the per-user daemon's")
+    (source / "update-check.json").write_text("{}")
+    person(source)
+    per_user_install.run(store)
+    assert (store / "events-000001.jsonl").exists()
+    assert not (store / "daemon.log").exists() and not (store / "update-check.json").exists()
+
+
+@pytest.mark.parametrize("left", ["config.json", "migrations/version", "events-000001.jsonl"])
+def test_a_store_that_is_not_empty_is_never_written(tmp_path, store, person, left):
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    (store / left).parent.mkdir(parents=True, exist_ok=True)
+    (store / left).write_text("theirs")
+    person(source)
+    said = per_user_install.run(store)
+    assert "was not moved" in said and str(source) in said
+    assert (store / left).read_text() == "theirs"
+    assert sorted(p.name for p in store.rglob("*")) == sorted(Path(left).parts)
+    assert (source / "config.json").exists()
+
+
+def test_nothing_to_move(tmp_path, store, person):
+    person(tmp_path / "home" / ".steerholm")
+    assert per_user_install.run(store) is None
+    assert list(store.iterdir()) == []
+
+
+def test_no_person_is_said(store, monkeypatch):
+    monkeypatch.setattr(per_user_install, "invoking_person", lambda: None)
+    assert "sudo" in per_user_install.run(store)
+
+
+def test_a_folder_in_use_fails_before_anything_changes(tmp_path, store, person, monkeypatch):
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    person(source)
+    monkeypatch.setattr(Path, "rename", _fails)
+    with pytest.raises(PermissionError):
+        per_user_install.run(store)
+    assert list(store.iterdir()) == [] and (source / "config.json").exists()
+
+
+def test_a_move_that_stopped_before_config_is_redone(tmp_path, store, person):
+    source, _ = _per_user(tmp_path, VERSIONS[0])
+    source.rename(source.with_name(".steerholm.moving"))
+    (store / per_user_install.STAGING / "policies").mkdir(parents=True)
+    (store / "policies").mkdir()                             # moved in before the stop
+    (store / "policies" / "stale.json").write_text("{}")
+    person(source)
+    moved = per_user_install.run(store)
+    assert moved.agents == 2 and moved.kept_at.exists()
+    assert not source.with_name(".steerholm.moving").exists()
+    assert not (store / per_user_install.STAGING).exists()
+    migrations.run(store)                                    # and the daemon still upgrades it whole
+    assert migrations.resolve_version(migrations.MigrationStore(store)) == migrations.CURRENT_VERSION
+    assert sorted(p.name for p in (store / "policies").iterdir()) == sorted(
+        f"{a['id']}.json" for a in json.loads((store / "config.json").read_text())["agents"].values())
+
+
+def test_a_move_that_stopped_before_the_last_rename_is_finished(tmp_path, store, person, monkeypatch):
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    person(source)
+    real = Path.rename
+    monkeypatch.setattr(Path, "rename",
+                        lambda self, to: _fails() if Path(to).name.endswith(".imported") else real(self, to))
+    with pytest.raises(PermissionError):
+        per_user_install.run(store)
+    monkeypatch.setattr(Path, "rename", real)
+    config = (store / "config.json").read_bytes()
+    moved = per_user_install.run(store)
+    assert moved.agents == 2 and moved.kept_at == source.with_name(".steerholm.imported")
+    assert (store / "config.json").read_bytes() == config    # not moved twice
+    assert not source.with_name(".steerholm.moving").exists()
+
+
+def _fails(*_):
+    raise PermissionError("in use")
+
+
+def test_an_earlier_kept_folder_is_not_overwritten(tmp_path, store, person):
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    earlier = source.with_name(".steerholm.imported")
+    earlier.mkdir()
+    person(source)
+    moved = per_user_install.run(store)
+    assert moved.kept_at == source.with_name(".steerholm.imported-2") and earlier.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sudo")
+class TestInvokingPersonUnix:
+    def test_the_account_that_ran_sudo(self, monkeypatch):
+        import pwd
+        monkeypatch.setenv("SUDO_UID", str(os.getuid()))
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        assert per_user_install.invoking_person() == (ME, Path(home) / ".steerholm")
+
+    @pytest.mark.parametrize("uid", [None, "0", "", "x"])
+    def test_no_person(self, monkeypatch, uid):
+        if uid is None:
+            monkeypatch.delenv("SUDO_UID", raising=False)
+        else:
+            monkeypatch.setenv("SUDO_UID", uid)
+        assert per_user_install.invoking_person() is None
+
+    def test_an_account_since_deleted(self, monkeypatch):
+        monkeypatch.setenv("SUDO_UID", "4000000000")
+        assert per_user_install.invoking_person() is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the elevated session")
+class TestInvokingPersonWindows:
+    def test_the_elevated_sessions_own_account(self, monkeypatch, tmp_path):
+        from steerholm import admin
+        monkeypatch.setenv("APPDATA", str(tmp_path))
+        assert per_user_install.invoking_person() == (admin.own_identity(), tmp_path / "steerholm")
+
+    def test_system_is_no_person(self, monkeypatch):
+        from steerholm import admin
+        monkeypatch.setattr(admin, "own_identity", lambda: "S-1-5-18")
+        assert per_user_install.invoking_person() is None
+
+
+class TestInstall:
+    runner = CliRunner()
+
+    @pytest.fixture
+    def elevated(self, monkeypatch, store):
+        monkeypatch.setattr(install, "is_elevated", lambda: True)
+        monkeypatch.setattr(config_mod, "system_store", lambda: store)
+
+    def test_refused_unless_elevated(self, monkeypatch, store):
+        monkeypatch.setattr(install, "is_elevated", lambda: False)
+        monkeypatch.setattr(config_mod, "system_store", lambda: store)
+        result = self.runner.invoke(app, ["install"])
+        assert result.exit_code == 1 and "Run this" in result.output
+        assert list(store.iterdir()) == []
+
+    def test_moves_and_records_the_version(self, elevated, tmp_path, store, person):
+        from steerholm import __version__
+        source, _ = _per_user(tmp_path, VERSIONS[0])
+        person(source)
+        result = self.runner.invoke(app, ["install"])
+        assert result.exit_code == 0, result.output
+        assert "Moved 2 server(s) and 2 agent(s)" in result.output
+        assert "coder, reviewer" in result.output and "holm rotate agent" in result.output
+        assert (store / install.VERSION_FILE).read_text() == __version__ + "\n"
+
+    def test_running_it_again_changes_nothing(self, elevated, tmp_path, store, person):
+        source, _ = _per_user(tmp_path, VERSIONS[-1])
+        person(source)
+        assert self.runner.invoke(app, ["install"]).exit_code == 0
+        before = {p: p.read_bytes() for p in store.rglob("*") if p.is_file()}
+        result = self.runner.invoke(app, ["install"])
+        assert result.exit_code == 0 and result.output == ""
+        assert {p: p.read_bytes() for p in store.rglob("*") if p.is_file()} == before

@@ -1,0 +1,17 @@
+{
+  "agent_id": "agt_dae3ec9c9ebee696",
+  "permissions": {
+    "srv_b03033287e15ac48": [
+      {
+        "name": "git_*",
+        "policies": [
+          {
+            "arg_name": "repo_path",
+            "match_type": "glob",
+            "pattern": "/home/ana/**"
+          }
+        ]
+      }
+    ]
+  }
+}

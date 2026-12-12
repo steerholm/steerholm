@@ -43,7 +43,7 @@ def _root(
         return
     # The CLI reads no stored data: a daemon that cannot use it says why, to
     # every command (gateway.run_daemon).
-    if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner"):
+    if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner", "install"):
         return
     ctx.call_on_close(_maybe_notify_update)
 
@@ -491,6 +491,34 @@ def serve(
 
     sys.stderr.write(f"Starting Steerholm daemon (http://{serve_host}:{serve_port}/mcp)...\n")
     asyncio.run(run_daemon(serve_host, serve_port))
+
+
+@app.command("install", hidden=True)
+def install_command():
+    """Set the machine up for this build: run by the install scripts and
+    `holm update`, elevated, on every install and upgrade."""
+    from .config import system_store
+    from .install import install, is_elevated
+    from .migrations.per_user_install import Moved
+    if not is_elevated():
+        how = "from an elevated prompt" if os.name == "nt" else "as root: sudo holm install"
+        err_console.print(f"[bold red]Error:[/bold red] Run this {how}.")
+        raise typer.Exit(code=1)
+    try:
+        moved = install(system_store())
+    except Exception as e:
+        err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
+        raise typer.Exit(code=1)
+    if isinstance(moved, str):
+        console.print(f"[yellow]{escape(moved)}[/yellow]")
+    elif isinstance(moved, Moved):
+        console.print(f"Moved {moved.servers} server(s) and {moved.agents} agent(s) from "
+                      f"{escape(str(moved.source))} into the system install. The old folder "
+                      f"is kept at {escape(str(moved.kept_at))}.")
+        if moved.without_key:
+            console.print(f"[yellow]The keys of {escape(', '.join(moved.without_key))} were in "
+                          f"your keyring and could not be carried. Reissue them with "
+                          f"[bold]holm rotate agent <name>[/bold].[/yellow]")
 
 
 @app.command("spawner", hidden=True)

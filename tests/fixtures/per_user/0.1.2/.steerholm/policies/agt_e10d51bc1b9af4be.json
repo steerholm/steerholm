@@ -1,0 +1,11 @@
+{
+  "agent_id": "agt_e10d51bc1b9af4be",
+  "permissions": {
+    "srv_8dda90b79b3c14d5": [
+      {
+        "name": "*",
+        "policies": []
+      }
+    ]
+  }
+}

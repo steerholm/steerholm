@@ -1,0 +1,180 @@
+"""One-off of `holm install`: a per-user install's state moves into the system store.
+
+For machines that had the per-user install (0.1.2 and earlier): the daemon ran
+as the person, from their own folder. `holm install` runs elevated, so it finds
+that person itself — the account that ran sudo, or on Windows the elevated
+session's own account — and moves only their state, and only into a store that
+is empty: anything in it means the system install has a history of its own.
+Everything moved is theirs: every server and agent records them as
+owner, so the servers keep running as them.
+
+This collects only what `holm install` alone can know — who the person is —
+and leaves the state's shape as it was: the daemon upgrades it when it starts,
+as it does any state. The owners written here survive that (m0003 leaves an
+owner already set alone).
+
+The person's folder is first renamed `….moving`, claiming it before anything
+changes; the state is copied into a staging folder inside the store, given its
+owners, and only then moved in; the folder is then renamed `….imported` and
+kept, so nothing is lost. Any failure fails `holm install`, and running it
+again finishes the move from `….moving`.
+
+Agent keys from before 0.1.2 were in the person's keyring, which the service
+account's daemon cannot read. Those agents are reported, to reissue with `holm
+rotate agent`; from 0.1.2 the key hash is in config.json and moves with it.
+
+Removal: when upgrades from per-user installs are dropped, deliberately and
+with a release note.
+"""
+import json
+import os
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional, Tuple, Union
+
+from ..files import fsync_dir, restrict, write_atomic
+
+# The state, and the audit log (events-*.jsonl). Not the daemon's log or the
+# update check's cache: those are the per-user daemon's and CLI's own.
+_STATE = ("policies", "migrations", "config.json")       # config.json last
+STAGING = ".moving-per-user-install"
+
+
+@dataclass
+class Moved:
+    source: Path
+    kept_at: Path
+    servers: int = 0
+    agents: int = 0
+    # Agents whose key could not be carried: in the person's keyring, before 0.1.2.
+    without_key: List[str] = field(default_factory=list)
+
+
+def run(store: Path) -> Union[Moved, str, None]:
+    """Move the invoking person's per-user state into `store`. Returns what was
+    moved, why it was not (a message), or None when there is nothing to move.
+    Raises if it fails part way; running it again finishes the move."""
+    person = invoking_person()
+    if person is None:
+        return ("No per-user install was looked for: run this through sudo, or elevated "
+                "from your own account, to move yours.")
+    identity, folder = person
+    claimed = folder.with_name(folder.name + ".moving")
+    if not claimed.exists():                                # else: a move that stopped part way
+        if not (folder / "config.json").exists():
+            return None
+        if any(store.iterdir()):
+            return (f"Your per-user state at {folder} was not moved: the system install "
+                    f"at {store} already holds data.")
+        # Claimed before anything changes, so a folder in use fails the install
+        # here with nothing done.
+        folder.rename(claimed)
+    # Claimed: the store was empty then, and the daemon is stopped while `holm
+    # install` runs, so whatever is in it came from this move.
+    if not (store / "config.json").exists():
+        _empty(store)
+        _move(claimed, identity, store)
+    shutil.rmtree(store / STAGING, ignore_errors=True)
+    moved = _tally(claimed)
+    moved.source = folder
+    moved.kept_at = _free_name(folder.with_name(folder.name + ".imported"))
+    claimed.rename(moved.kept_at)
+    return moved
+
+
+def invoking_person() -> Optional[Tuple[str, Path]]:
+    """The person who ran `holm install` and their per-user folder, or None
+    when no person did (a root shell, `su`, configuration management)."""
+    from ..admin import is_system_account, own_identity
+    if os.name == "nt":
+        me = own_identity()
+        if is_system_account(me):
+            return None
+        return me, Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "steerholm"
+    import pwd
+    uid = os.environ.get("SUDO_UID", "")
+    if not uid.isdigit() or int(uid) == 0:
+        return None
+    try:
+        home = pwd.getpwuid(int(uid)).pw_dir
+    except KeyError:
+        return None
+    return f"uid:{uid}", Path(home) / ".steerholm"
+
+
+def _move(source: Path, identity: str, store: Path) -> None:
+    """Prepared whole in staging — owners, modes and all — then moved in with
+    config.json last and flushed before it, as the migration engine commits its
+    marker: a store holds config.json only once the move is whole."""
+    staged = store / STAGING
+    staged.mkdir()
+    for name in _STATE:
+        item = source / name
+        if item.is_dir():
+            shutil.copytree(item, staged / name)
+        elif item.exists():
+            shutil.copy2(item, staged / name)
+    for log in source.glob("events-*.jsonl"):
+        shutil.copy2(log, staged / log.name)
+    _set_owner(staged / "config.json", identity)
+    _give_to_store_owner(staged, store)
+
+    for item in staged.iterdir():
+        if item.name != "config.json":
+            os.replace(item, store / item.name)
+    fsync_dir(store)
+    os.replace(staged / "config.json", store / "config.json")
+    fsync_dir(store)
+
+
+def _empty(store: Path) -> None:
+    for item in store.iterdir():
+        if item.is_dir() and not item.is_symlink():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+
+
+def _set_owner(path: Path, identity: str) -> None:
+    """Every server and agent is the person's: they added them, as the account
+    the per-user daemon ran as. Up to schema 3 there is no owner; from it,
+    the owner recorded is that same account."""
+    from ..admin import account_name
+    config = json.loads(path.read_text(encoding="utf-8"))
+    owner = {"id": identity, "name": account_name(identity)}
+    for section in ("servers", "agents"):
+        for entry in (config.get(section) or {}).values():
+            entry["owner"] = dict(owner)
+    write_atomic(path, json.dumps(config, indent=2))
+
+
+def _tally(source: Path) -> Moved:
+    config = json.loads((source / "config.json").read_text(encoding="utf-8"))
+    agents = config.get("agents") or {}
+    return Moved(source=source, kept_at=source, servers=len(config.get("servers") or {}),
+                 agents=len(agents),
+                 without_key=[name for name, agent in agents.items() if not agent.get("key_hash")])
+
+
+def _give_to_store_owner(staged: Path, store: Path) -> None:
+    """The service account's, and no one else's, as the daemon keeps them. On
+    Windows the store's access list is inherited."""
+    if os.name == "nt":
+        return
+    info = store.stat()
+    for folder, _, files in os.walk(staged):
+        os.chown(folder, info.st_uid, info.st_gid)
+        restrict(Path(folder), 0o700)
+        for name in files:
+            os.chown(os.path.join(folder, name), info.st_uid, info.st_gid)
+            restrict(Path(folder, name), 0o600)
+
+
+def _free_name(path: Path) -> Path:
+    n = 1
+    candidate = path
+    while candidate.exists():
+        n += 1
+        candidate = path.with_name(f"{path.name}-{n}")
+    return candidate

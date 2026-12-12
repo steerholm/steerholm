@@ -1,0 +1,30 @@
+{
+  "servers": {
+    "git": {
+      "name": "git",
+      "command": "uvx mcp-server-git",
+      "url": "",
+      "env": {
+        "GIT_AUTHOR_NAME": "ana"
+      },
+      "server_type": "stdio"
+    },
+    "api": {
+      "name": "api",
+      "command": "",
+      "url": "http://127.0.0.1:9000/mcp",
+      "env": {},
+      "server_type": "http"
+    }
+  },
+  "agents": {
+    "coder": {
+      "name": "coder",
+      "key_prefix": "steer_sk_WPjOwQ..."
+    },
+    "reviewer": {
+      "name": "reviewer",
+      "key_prefix": "steer_sk_HBjoug..."
+    }
+  }
+}

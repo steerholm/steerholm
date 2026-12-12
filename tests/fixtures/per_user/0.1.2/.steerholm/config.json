@@ -1,0 +1,40 @@
+{
+  "servers": {
+    "git": {
+      "name": "git",
+      "id": "srv_b03033287e15ac48",
+      "command": "uvx mcp-server-git",
+      "url": "",
+      "env": {
+        "GIT_AUTHOR_NAME": "ana"
+      },
+      "server_type": "stdio"
+    },
+    "api": {
+      "name": "api",
+      "id": "srv_8dda90b79b3c14d5",
+      "command": "",
+      "url": "http://127.0.0.1:9000/mcp",
+      "env": {},
+      "server_type": "http"
+    }
+  },
+  "agents": {
+    "coder": {
+      "name": "coder",
+      "id": "agt_dae3ec9c9ebee696",
+      "key_prefix": "steer_sk_hlLgHb...",
+      "key_hash": "$2b$12$zAsiDmkmKEjRod9/NYAfo.a2jCsmTEnFLEyUekeKqEteI1/Ap3iay"
+    },
+    "reviewer": {
+      "name": "reviewer",
+      "id": "agt_e10d51bc1b9af4be",
+      "key_prefix": "steer_sk_wusNBI...",
+      "key_hash": "$2b$12$uwmO9zmDe3dqZAS3TxvPDO14/B0c6cRaMAlocq9ipGHO.PyK3A5Uu"
+    }
+  },
+  "audit": {
+    "max_files": 5,
+    "max_age_days": 0
+  }
+}

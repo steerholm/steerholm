@@ -1,0 +1,11 @@
+{
+  "agent_name": "reviewer",
+  "permissions": {
+    "api": [
+      {
+        "name": "*",
+        "policies": []
+      }
+    ]
+  }
+}

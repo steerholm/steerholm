@@ -1,0 +1,17 @@
+{
+  "agent_name": "coder",
+  "permissions": {
+    "git": [
+      {
+        "name": "git_*",
+        "policies": [
+          {
+            "arg_name": "repo_path",
+            "match_type": "glob",
+            "pattern": "/home/ana/**"
+          }
+        ]
+      }
+    ]
+  }
+}
