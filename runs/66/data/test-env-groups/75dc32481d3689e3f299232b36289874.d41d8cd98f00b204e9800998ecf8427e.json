@@ -1,0 +1,1 @@
+{"id":"75dc32481d3689e3f299232b36289874.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_machine_linux.TestThePerUserDaemonRetires#test_retired_even_when_the_state_does_not_move","name":"test_retired_even_when_the_state_does_not_move","status":"passed","testResultsByEnv":{"default":"33360df8d8143af9948f0ccdfbe98f6d"}}

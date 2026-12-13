@@ -1,0 +1,6 @@
+INFO     steerholm.spawner:spawner.py:123 Spawner listening on /tmp/holmy52jqrhl/spawner.sock for uid 1001
+INFO     steerholm:process_manager.py:58 Starting server parent...
+INFO     steerholm.spawner:spawner.py:192 Started /opt/hostedtoolcache/Python/3.12.16/x64/bin/python as runner (pid 4217)
+INFO     steerholm:process_manager.py:133 Connected to parent. Provides 3 tools.
+INFO     steerholm:process_manager.py:141 Stopping server parent...
+INFO     steerholm:process_manager.py:151 Server parent stopped.

@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 66,
+    "run_id": "49043085509",
+    "date": "2026-12-13T00:06:20Z",
+    "ref": "stage3/linux",
+    "commit": "231f0935fbe51ed1f5b7e5da23b7d4929137119e",
+    "trigger": "workflow_dispatch",
+    "passed": 2686,
+    "failed": 0,
+    "skipped": 154
+  },
+  {
     "run_number": 64,
     "run_id": "48986790354",
     "date": "2026-12-12T14:46:49Z",
