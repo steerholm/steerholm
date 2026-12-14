@@ -47,6 +47,17 @@ def _gone(pid: int, within: float = 10.0) -> bool:
     return False
 
 
+_made = []
+
+
+@pytest.fixture(autouse=True)
+def _remove_socket_folders():
+    yield
+    import shutil
+    while _made:
+        shutil.rmtree(_made.pop(), ignore_errors=True)
+
+
 @pytest.fixture
 def spawner_socket():
     return _short_socket_path()
@@ -55,7 +66,8 @@ def spawner_socket():
 def _short_socket_path() -> str:
     import tempfile
     # A Unix socket path is limited to ~104 bytes on macOS.
-    return os.path.join(tempfile.mkdtemp(prefix="sp", dir="/tmp"), "s")
+    _made.append(tempfile.mkdtemp(prefix="sp", dir="/tmp"))
+    return os.path.join(_made[-1], "s")
 
 
 async def _serving(path: str, daemon_uid: int, tg) -> None:
@@ -89,6 +101,38 @@ async def test_a_server_started_by_the_spawner_answers_and_stops(spawner_socket)
 
 
 @pytest.mark.asyncio
+async def test_a_servers_stderr_goes_to_the_spawners_log(spawner_socket, caplog):
+    # Not to what the spawner inherited: on macOS a root-owned file none rotates.
+    script = ("import runpy, sys; print('stderr from the server', file=sys.stderr, flush=True); "
+              f"runpy.run_path({str(DOWNSTREAM)!r}, run_name='__main__')")
+    caplog.set_level("INFO", logger="steerholm.spawner")
+    async with anyio.create_task_group() as tg:
+        await _serving(spawner_socket, os.getuid(), tg)
+        proc = ServerProcess(_server(_python("-c", repr(script))), spawner=spawner_socket)
+        await proc.start()
+        await proc.call_tool("add", {"a": 2, "b": 3})
+        await proc.stop()
+        tg.cancel_scope.cancel()
+    # Its own lines: reader threads of earlier tests' servers can still log.
+    assert any(r.name == "steerholm.spawner" and "stderr from the server" in r.getMessage()
+               for r in caplog.records)
+
+
+def test_a_servers_stderr_without_newlines_is_logged_in_bounded_pieces(caplog):
+    caplog.set_level("INFO", logger="steerholm.spawner")
+    process = subprocess.Popen(
+        [sys.executable, "-c", f"import sys; sys.stderr.write('x' * {3 * spawner._STDERR_LINE})"],
+        stderr=subprocess.PIPE)
+    spawner._log_stderr(process)
+    process.wait()
+    # Its own lines: reader threads of earlier tests' servers can still log.
+    mine = f"[{os.path.basename(process.args[0])} {process.pid}] "
+    pieces = [r.getMessage() for r in caplog.records
+              if r.name == "steerholm.spawner" and r.getMessage().startswith(mine)]
+    assert len(pieces) == 3 and all(len(p) < spawner._STDERR_LINE + 50 for p in pieces)
+
+
+@pytest.mark.asyncio
 async def test_a_server_that_does_not_exit_is_ended_with_what_it_started(spawner_socket, tmp_path):
     # Its input closed, a server has STOP_GRACE to exit; this one stays up, and
     # it and its child — which ignores SIGTERM — are ended.
@@ -114,7 +158,9 @@ async def test_a_server_that_does_not_exit_is_ended_with_what_it_started(spawner
 async def test_a_spawner_stopped_by_its_service_manager_ends_its_servers(tmp_path):
     # Its own process here, to be sent SIGTERM as systemd or launchd would.
     path = _short_socket_path()
-    script = ("import os, anyio; from steerholm import spawner; "
+    # A grace as long as the test waits for the socket below: the spawner is
+    # still ending its server however late the test looks.
+    script = ("import os, anyio; from steerholm import spawner; spawner.STOP_GRACE = 5; "
               f"anyio.run(spawner.run_spawner, {path!r}, os.getuid())")
     process = subprocess.Popen([sys.executable, "-c", script])
     try:
@@ -131,6 +177,12 @@ async def test_a_spawner_stopped_by_its_service_manager_ends_its_servers(tmp_pat
                 await anyio.sleep(0.05)
             pid = int(pid_file.read_text())
             process.send_signal(signal.SIGTERM)
+            # Its socket goes first, while the server still has its grace:
+            # what waits for a spawner waits from now.
+            with anyio.move_on_after(5):                      # within its grace
+                while os.path.exists(path):
+                    await anyio.sleep(0.01)
+            assert not os.path.exists(path) and process.poll() is None
             assert await anyio.to_thread.run_sync(process.wait, 15) == 0
             assert await anyio.to_thread.run_sync(_gone, pid), "the server outlived the spawner"
     finally:
@@ -151,13 +203,28 @@ async def test_the_spawners_refusal_reaches_the_daemon(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_only_the_daemons_account_is_served(spawner_socket, monkeypatch):
-    monkeypatch.setattr(spawner.os, "chown", lambda *a: None)   # root's to do
+    monkeypatch.setattr(spawner.os, "chown", lambda *a, **k: None)   # root's to do
     async with anyio.create_task_group() as tg:
         await _serving(spawner_socket, os.getuid() + 1, tg)
         with pytest.raises(spawner.SpawnerError, match="hung up"):
             async with spawner.launch(spawner_socket, os.getuid(), ["true"], {}):
                 pass
         tg.cancel_scope.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_socket_is_the_daemons_alone_and_goes_with_the_spawner(spawner_socket):
+    # 0600 once it is made (by name: its folder is root's); and removed when
+    # it stops, so what waits for the spawner waits for the next one.
+    async with anyio.create_task_group() as tg:
+        await _serving(spawner_socket, os.getuid(), tg)
+        for _ in range(100):
+            if os.stat(spawner_socket).st_mode & 0o777 == 0o600:
+                break
+            await anyio.sleep(0.02)
+        assert os.stat(spawner_socket).st_mode & 0o777 == 0o600
+        tg.cancel_scope.cancel()
+    assert not os.path.exists(spawner_socket)
 
 
 @pytest.mark.asyncio
@@ -267,3 +334,79 @@ async def test_the_socket_transport_carries_mcp_to_a_real_server():
             assert "5" in (await session.call_tool("add", {"a": 2, "b": 3})).content[0].text
     # Closing it is MCP's way of asking a stdio server to exit.
     assert server.wait(timeout=10) == 0
+
+
+class TestTheRuntimeFolder:
+    """Made by the spawner at every start (macOS empties /var/run at boot):
+    root's, with the spawner's socket; the daemon's socket in a subfolder of
+    its own; both open to the steerholm group."""
+
+    @pytest.fixture
+    def runtime(self, tmp_path, monkeypatch):
+        runtime = tmp_path / "run" / "steerholm"
+        monkeypatch.setattr(spawner, "system_runtime", lambda: runtime)
+        owners = {}
+        monkeypatch.setattr(os, "chown", lambda path, uid, gid: owners.__setitem__(Path(path), (uid, gid)))
+        return runtime, owners
+
+    def test_the_folder_is_roots_before_anything_in_it_is_looked_at(self, runtime, monkeypatch):
+        # Else the daemon's account, whose folder it was, could swap `daemon`
+        # between the check and the mkdir.
+        import grp
+        runtime, _ = runtime
+        monkeypatch.setattr(grp, "getgrnam", lambda name: grp.struct_group(("steerholm", "x", 4242, [])))
+        steps = []
+        monkeypatch.setattr(os, "chown", lambda path, uid, gid: steps.append(("chown", Path(path))))
+        monkeypatch.setattr(os, "chmod", lambda path, mode: steps.append(("chmod", Path(path))))
+        # Every look at, or change to, a name: however the code is written.
+        for name in ("stat", "lstat", "mkdir", "unlink", "rmdir"):
+            def recorded(path, *args, _real=getattr(os, name), _name=name, **kwargs):
+                if isinstance(path, (str, os.PathLike)):        # not another thread's fd
+                    steps.append((_name, Path(path)))
+                return _real(path, *args, **kwargs)
+            monkeypatch.setattr(os, name, recorded)
+        spawner.prepare_runtime(1234)
+        monkeypatch.undo()
+        inside = [i for i, (_, p) in enumerate(steps) if runtime in p.parents]
+        assert inside and ("chown", runtime) in steps[:inside[0]] and ("chmod", runtime) in steps[:inside[0]]
+
+    def test_roots_with_a_folder_for_the_daemon(self, runtime, monkeypatch):
+        import grp
+        runtime, owners = runtime
+        monkeypatch.setattr(grp, "getgrnam", lambda name: grp.struct_group(("steerholm", "x", 4242, [])))
+        spawner.prepare_runtime(1234)
+        assert owners == {runtime: (0, 4242), runtime / "daemon": (1234, 4242)}
+        assert runtime.stat().st_mode & 0o777 == 0o750
+        assert (runtime / "daemon").stat().st_mode & 0o777 == 0o750
+        (runtime / "daemon").chmod(0o700)
+        spawner.prepare_runtime(1234)                        # again: brought back
+        assert (runtime / "daemon").stat().st_mode & 0o777 == 0o750
+
+    def test_a_link_in_place_of_the_daemons_folder_is_replaced(self, runtime, monkeypatch, tmp_path):
+        import grp
+        runtime, owners = runtime
+        monkeypatch.setattr(grp, "getgrnam", lambda name: grp.struct_group(("steerholm", "x", 4242, [])))
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        runtime.mkdir(parents=True)
+        (runtime / "daemon").symlink_to(elsewhere)           # from a build whose folder was the daemon's
+        spawner.prepare_runtime(1234)
+        assert not (runtime / "daemon").is_symlink() and (runtime / "daemon").is_dir()
+        assert elsewhere not in owners
+
+    def test_the_daemons_socket_is_in_the_folder_made_for_it(self, runtime, monkeypatch):
+        import grp
+        from steerholm import admin
+        runtime, _ = runtime
+        monkeypatch.setattr(grp, "getgrnam", lambda name: grp.struct_group(("steerholm", "x", 4242, [])))
+        monkeypatch.setattr(admin._config, "system_runtime", lambda: runtime)
+        spawner.prepare_runtime(1234)
+        assert admin.daemon_socket().parent == runtime / "daemon"
+        assert (runtime / "daemon").is_dir()
+
+    def test_before_the_group_exists_the_daemons_own(self, runtime, monkeypatch):
+        import grp
+        runtime, owners = runtime
+        monkeypatch.setattr(grp, "getgrnam", lambda name: (_ for _ in ()).throw(KeyError(name)))
+        spawner.prepare_runtime(os.getuid())
+        assert owners[runtime][1] == pwd.getpwuid(os.getuid()).pw_gid

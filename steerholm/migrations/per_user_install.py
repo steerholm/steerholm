@@ -36,10 +36,12 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
+from ..childenv import child_env
 from ..files import fsync_dir, restrict, write_atomic
 
 # The state, and the audit log (events-*.jsonl). Not the daemon's log or the
@@ -114,23 +116,56 @@ def invoking_person() -> Optional[Tuple[str, Path]]:
 def _retire_per_user_daemon(identity: str, home: Path) -> None:
     """Stop and remove the person's own daemon service and the `holm` it ran.
     Linux: a systemd user unit, stopped through their own service manager
-    (`systemctl --user -M` needs systemd 248; Ubuntu 20.04 has 245)."""
-    if not sys.platform.startswith("linux"):
-        return
-    import pwd
+    (`systemctl --user -M` needs systemd 248; Ubuntu 20.04 has 245). macOS: a
+    LaunchAgent, in their GUI session or, signed in only remotely, their user
+    domain."""
     uid = int(identity[4:])
-    unit = home / ".config" / "systemd" / "user" / "steerholm.service"
-    if unit.exists():
-        as_person = ["runuser", "-u", pwd.getpwuid(uid).pw_name, "--",
-                     "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "systemctl", "--user"]
-        # Fails when their service manager is not running, and then neither
-        # is the daemon it runs.
-        subprocess.run(as_person + ["disable", "--now", "steerholm"], capture_output=True)
-        unit.unlink()
-        subprocess.run(as_person + ["daemon-reload"], capture_output=True)
+    if sys.platform.startswith("linux"):
+        import pwd
+        unit = home / ".config" / "systemd" / "user" / "steerholm.service"
+        if unit.exists():
+            as_person = ["runuser", "-u", pwd.getpwuid(uid).pw_name, "--",
+                         "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "systemctl", "--user"]
+            # Fails when their service manager is not running, and then neither
+            # is the daemon it runs.
+            subprocess.run(as_person + ["disable", "--now", "steerholm"],
+                           capture_output=True, env=child_env())
+            unit.unlink()
+            subprocess.run(as_person + ["daemon-reload"], capture_output=True,
+                           env=child_env())
+    elif sys.platform == "darwin":
+        agent = home / "Library" / "LaunchAgents" / "dev.steerholm.daemon.plist"
+        if agent.exists():
+            domains = (f"gui/{uid}", f"user/{uid}")
+            # By its service target: no file of theirs read as root. Fails in
+            # a domain it is not in.
+            for domain in domains:
+                subprocess.run(["launchctl", "bootout", f"{domain}/dev.steerholm.daemon"],
+                               capture_output=True, env=child_env())
+            # bootout can return while the daemon is still ending, still
+            # writing their folder: it is moved once the daemon is gone. Longer
+            # than launchd gives a job to exit (20s) before it kills it.
+            for _ in range(300):
+                if not any(_launchd_has(f"{d}/dev.steerholm.daemon") for d in domains):
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("Your per-user Steerholm daemon did not stop.")
+            agent.unlink()
+    else:
+        return
     old = home / ".local" / "bin" / "holm"
     if _is_executable_file(old):
         old.unlink()
+
+
+def _launchd_has(service: str) -> bool:
+    return subprocess.run(["launchctl", "print", service], capture_output=True,
+                          env=child_env()).returncode == 0
+
+
+# ELF; Mach-O 64-bit, and universal.
+_EXECUTABLE = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 
 
 def _is_executable_file(path: Path) -> bool:
@@ -138,7 +173,7 @@ def _is_executable_file(path: Path) -> bool:
     script there is `pip install --user`'s, not the install's."""
     try:
         with path.open("rb") as f:
-            return f.read(4) == b"\x7fELF"
+            return f.read(4) in _EXECUTABLE
     except OSError:
         return False
 

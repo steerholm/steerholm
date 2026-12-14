@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -511,6 +512,8 @@ def test_service_commands_give_the_service_manager_the_users_environment(
     monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/_MEI12345")
     monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
     monkeypatch.setattr("sys.platform", platform)
+    from steerholm import machine_macos
+    monkeypatch.setattr(machine_macos, "installed", lambda: True)
     run = MagicMock(return_value=MagicMock(returncode=0, stdout="active\n", stderr=""))
     monkeypatch.setattr("subprocess.run", run)
     monkeypatch.setattr("time.sleep", lambda *_: None)
@@ -522,10 +525,73 @@ def test_service_commands_give_the_service_manager_the_users_environment(
         assert "LD_LIBRARY_PATH" not in call.kwargs["env"]
 
 
-def test_start_darwin(monkeypatch):
+@pytest.fixture
+def launchd(monkeypatch):
+    """launchd, with the services loaded or not, and every command recorded."""
     monkeypatch.setattr("sys.platform", "darwin")
-    monkeypatch.setattr("subprocess.run", MagicMock())
+    monkeypatch.setattr("time.sleep", lambda *_: None)
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)    # as `sudo holm …` runs
+    from steerholm import machine_macos
+    monkeypatch.setattr(machine_macos, "installed", lambda: True)
+    loaded, commands = set(), []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        bare = command
+        if bare[1] == "print":
+            up = bare[2][7:] in loaded
+            return MagicMock(returncode=0 if up else 113, stdout="\tstate = running\n" if up else "")
+        if bare[1] == "bootstrap":
+            loaded.add(Path(bare[3]).stem)
+        if bare[1] == "bootout":
+            loaded.discard(bare[2][7:])
+        return MagicMock(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr("subprocess.run", run)
+    return loaded, commands
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
+def test_start_darwin(launchd):
+    loaded, commands = launchd
     assert "started" in runner.invoke(app, ["start"]).output.lower()
+    boots = [c for c in commands if "bootstrap" in c]
+    assert [Path(c[-1]).stem for c in boots] == ["dev.steerholm.spawner", "dev.steerholm.daemon"]
+    commands.clear()
+    runner.invoke(app, ["start"])                                   # already running
+    assert not [c for c in commands if "bootstrap" in c]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
+@pytest.mark.parametrize("command", ["start", "stop"])
+@pytest.mark.parametrize("code", [0, 1])
+def test_as_a_person_darwin_the_command_runs_again_with_sudo(monkeypatch, command, code):
+    # Once, for the whole command: sudo refused (no terminal, Ctrl-C, no
+    # rights) is the command's failure, not "Daemon stopped."
+    monkeypatch.setattr("sys.platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 501, raising=False)
+    monkeypatch.setattr("steerholm.machine.binary", lambda: "/usr/local/steerholm/holm")
+    monkeypatch.setattr("steerholm.machine_macos.installed", lambda: True)
+    run = MagicMock(return_value=MagicMock(returncode=code))
+    monkeypatch.setattr("subprocess.run", run)
+    result = runner.invoke(app, [command])
+    assert [c.args[0] for c in run.call_args_list] == [["sudo", "/usr/local/steerholm/holm", command]]
+    assert result.exit_code == code
+    assert "daemon st" not in result.output.lower()                 # the elevated run says it
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
+@pytest.mark.parametrize("command", ["start", "stop"])
+def test_without_a_system_install_darwin_it_fails_before_sudo(monkeypatch, command):
+    # As systemctl fails for a unit that is not there; not "Daemon stopped."
+    monkeypatch.setattr("sys.platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 501, raising=False)
+    monkeypatch.setattr("steerholm.machine_macos.installed", lambda: False)
+    run = MagicMock()
+    monkeypatch.setattr("subprocess.run", run)
+    result = runner.invoke(app, [command])
+    assert result.exit_code == 1 and "No system install" in result.output
+    run.assert_not_called()
 
 
 def test_start_win32_up(monkeypatch):
@@ -560,10 +626,32 @@ def test_start_unsupported(monkeypatch):
     assert "Unsupported" in result.output
 
 
-def test_stop_darwin(monkeypatch):
-    monkeypatch.setattr("sys.platform", "darwin")
-    monkeypatch.setattr("subprocess.run", MagicMock())
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
+def test_start_darwin_that_launchd_refuses_says_so(launchd, monkeypatch):
+    import subprocess
+    run = subprocess.run
+    monkeypatch.setattr("subprocess.run", lambda command, **kw: MagicMock(returncode=5)
+                        if command[1] == "bootstrap" else run(command, **kw))
+    result = runner.invoke(app, ["start"])
+    assert result.exit_code == 1 and "launchctl bootstrap failed" in result.output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
+def test_stop_darwin(launchd):
+    loaded, commands = launchd
+    loaded.update({"dev.steerholm.daemon", "dev.steerholm.spawner"})
     assert "stopped" in runner.invoke(app, ["stop"]).output.lower()
+    assert [c[-1] for c in commands if "bootout" in c] == [
+        "system/dev.steerholm.daemon", "system/dev.steerholm.spawner"]
+    assert not loaded
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
+def test_stop_darwin_that_does_not_stop_says_so(launchd, monkeypatch):
+    from steerholm import machine_macos
+    monkeypatch.setattr(machine_macos, "_loaded", lambda label: True)   # bootout does nothing
+    result = runner.invoke(app, ["stop"])
+    assert result.exit_code == 1 and "did not stop" in result.output
 
 
 def test_stop_win32_goes_down(monkeypatch):
@@ -601,30 +689,35 @@ def test_stop_unsupported(monkeypatch):
     assert runner.invoke(app, ["stop"]).exit_code == 1
 
 
-def test_status_linux_active(monkeypatch):
-    monkeypatch.setattr("sys.platform", "linux")
-    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(stdout="active\n")))
-    assert "running" in runner.invoke(app, ["status"]).output.lower()
+def test_status_answering(monkeypatch):
+    monkeypatch.setattr(m.admin, "request", lambda op, **a: {})
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == 0 and "Daemon is running." in result.output
 
 
-def test_status_linux_inactive(monkeypatch):
-    monkeypatch.setattr("sys.platform", "linux")
-    run = MagicMock(return_value=MagicMock(stdout="inactive\n"))
+_SHOWN = {"linux": {"running": "active\n", "restarting": "activating\n", "failed": "failed\n",
+                    "stopped": "inactive\n"},
+          "darwin": {"running": "\tstate = running\n", "restarting": "\tstate = spawn scheduled\n",
+                     "stopped": "\tstate = not running\n"}}
+
+
+# The same words and LSB exit codes on every OS: 1 failed, 3 not running.
+@pytest.mark.skipif(os.name == "nt", reason="the system install's services")
+@pytest.mark.parametrize("platform, state, said, code", [
+    (p, state, said, code) for p in ("linux", "darwin")
+    for state, said, code in (("running", "Daemon is running but not answering.", 1),
+                              ("restarting", "Daemon is restarting after a failure.", 1),
+                              ("failed", "Daemon has failed.", 1),
+                              ("stopped", "Daemon is not running.", 3))
+    if state in _SHOWN[p]])
+def test_status_when_the_daemon_does_not_answer(daemon_down, monkeypatch, platform, state, said, code):
+    monkeypatch.setattr("sys.platform", platform)
+    run = MagicMock(return_value=MagicMock(returncode=0, stdout=_SHOWN[platform][state]))
     monkeypatch.setattr("subprocess.run", run)
-    assert "inactive" in runner.invoke(app, ["status"]).output.lower()
-    assert run.call_args.args[0] == ["systemctl", "is-active", "steerholm"]     # the system unit
-
-
-def test_status_darwin_running(monkeypatch):
-    monkeypatch.setattr("sys.platform", "darwin")
-    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
-    assert "running" in runner.invoke(app, ["status"]).output.lower()
-
-
-def test_status_darwin_not_running(monkeypatch):
-    monkeypatch.setattr("sys.platform", "darwin")
-    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=1)))
-    assert "not running" in runner.invoke(app, ["status"]).output.lower()
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == code and said in result.output
+    if platform == "linux":
+        assert run.call_args.args[0] == ["systemctl", "is-active", "steerholm"]  # the system unit
 
 
 def test_status_win32_up(monkeypatch):
@@ -633,10 +726,11 @@ def test_status_win32_up(monkeypatch):
     assert "running" in runner.invoke(app, ["status"]).output.lower()
 
 
-def test_status_win32_down(monkeypatch):
+def test_status_win32_down(daemon_down, monkeypatch):
     monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
-    assert "not running" in runner.invoke(app, ["status"]).output.lower()
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == 3 and "not running" in result.output.lower()
 
 
 def test_status_unsupported(monkeypatch):
@@ -662,7 +756,8 @@ def test_serve_runs_the_daemon_on_the_port_given(monkeypatch):
 # ─── remaining branches ─────────────────────────────────────────────
 
 
-def test_root_callback_branches():
+def test_root_callback_branches(monkeypatch):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)   # as a person
     # completion (resilient parsing) and skip-list commands register nothing.
     for resilient, sub in [(True, "list"), (False, "version"), (False, "serve")]:
         ctx = MagicMock(resilient_parsing=resilient, invoked_subcommand=sub)
@@ -672,6 +767,15 @@ def test_root_callback_branches():
     ctx = MagicMock(resilient_parsing=False, invoked_subcommand="list")
     m._root(ctx)
     ctx.call_on_close.assert_called_once_with(m._maybe_notify_update)
+
+
+def test_no_update_hint_as_root(monkeypatch):
+    # `sudo holm stop` on macOS keeps HOME: root would make the person's cache root's.
+    monkeypatch.delenv("STEERHOLM_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    ctx = MagicMock(resilient_parsing=False, invoked_subcommand="stop")
+    m._root(ctx)
+    ctx.call_on_close.assert_not_called()
 
 
 def test_notify_update_falls_back_to_cache_on_fetch_error(tmp_path, monkeypatch):
@@ -1949,8 +2053,11 @@ def test_the_spawner_command_serves_the_daemons_account(monkeypatch):
     import pwd
     import anyio
     from steerholm.spawner import DEFAULT_SOCKET
-    started = []
+    from steerholm import spawner
+    started, prepared = [], []
     monkeypatch.setattr(anyio, "run", lambda fn, *args: started.append(args))
+    monkeypatch.setattr(spawner, "prepare_runtime", prepared.append)
+    monkeypatch.setattr(m, "_log_to_file_on_macos", lambda name: None)
     me = pwd.getpwuid(os.getuid())
     # Hidden, and it touches no stored data: it runs whatever state ~/.steerholm is in.
     assert "spawner" not in runner.invoke(app, ["--help"]).output
@@ -1958,10 +2065,14 @@ def test_the_spawner_command_serves_the_daemons_account(monkeypatch):
         result = runner.invoke(app, ["spawner", "--daemon-account", account])
         assert result.exit_code == 0, result.output
     assert started == [(DEFAULT_SOCKET, me.pw_uid)] * 2
+    assert prepared == [me.pw_uid] * 2                  # the runtime folder, for its socket
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the Unix spawner")
-def test_the_spawner_refuses_an_unknown_daemon_account():
+def test_the_spawner_refuses_an_unknown_daemon_account(monkeypatch):
+    log_files = []
+    monkeypatch.setattr(m, "_log_to_file_on_macos", log_files.append)
     result = runner.invoke(app, ["spawner", "--daemon-account", "steerholm-no-such-user"])
+    assert log_files == []                              # said to whoever ran it
     assert result.exit_code == 2
     assert "No account" in result.output

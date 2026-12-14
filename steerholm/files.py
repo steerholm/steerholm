@@ -5,8 +5,10 @@ and `config` imports `migrations`, so the helpers they share cannot live in any
 of them without closing an import cycle.
 """
 import os
+import tempfile
 import time
 from pathlib import Path
+from typing import Optional, Tuple
 
 try:
     import fcntl
@@ -65,7 +67,8 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
+def write_atomic(path: Path, text: str, mode: int = 0o600,
+                 owner: Optional[Tuple[int, int]] = None) -> None:
     """Replace `path` with `text`, so that a reader — or a crash — finds either
     the old file or the new one, never part of one.
 
@@ -74,14 +77,26 @@ def write_atomic(path: Path, text: str, mode: int = 0o600) -> None:
     disk or a failing device, after the old contents are already gone. The temp
     name does not end in `.json`, so nothing that lists state files mistakes a
     write in flight for one.
+
+    The temp file is a new one (mkstemp: a random name, made only where nothing
+    is, no link followed), and its mode and `owner` (uid, gid; POSIX) are set on
+    it as opened: root writing in a folder another account controls writes
+    only its own file.
     """
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    tmp = Path(name)
     try:
-        with open(tmp, "w", encoding=ENCODING) as f:
+        with open(fd, "w", encoding=ENCODING) as f:
             f.write(text)
             f.flush()
             _flush_to_disk(f.fileno())
-        restrict(tmp, mode)
+            if os.name != "nt":
+                try:
+                    os.fchmod(fd, mode)
+                except OSError:
+                    pass                    # as `restrict`: a filesystem without modes
+                if owner:
+                    os.fchown(fd, *owner)
         _replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

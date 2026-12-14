@@ -25,7 +25,7 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -108,6 +108,32 @@ def check_owner(uid: int, daemon_uid: int) -> Any:
 
 # ── the spawner (root) ──────────────────────────────────────────────
 
+def prepare_runtime(daemon_uid: int) -> None:
+    """The system install's runtime folder, made at every start (macOS empties
+    /var/run at boot). Root's, with the spawner's socket in it: what root
+    makes there no other account can swap. The daemon's socket is in a
+    subfolder of its own. Both open to the steerholm group (0750)."""
+    import grp
+    import pwd
+    from .admin import GROUP
+    try:
+        gid = grp.getgrnam(GROUP).gr_gid
+    except KeyError:
+        gid = pwd.getpwuid(daemon_uid).pw_gid
+    runtime = system_runtime()
+    runtime.mkdir(parents=True, exist_ok=True)
+    os.chown(runtime, 0, gid)
+    os.chmod(runtime, 0o750)
+    daemon = runtime / "daemon"
+    # Left by an earlier build, whose folder was the daemon's: not a folder of
+    # root's making.
+    if daemon.is_symlink() or (daemon.exists() and not daemon.is_dir()):
+        daemon.unlink()
+    daemon.mkdir(exist_ok=True)
+    os.chown(daemon, daemon_uid, gid)
+    os.chmod(daemon, 0o750)
+
+
 async def run_spawner(socket_path: str, daemon_uid: int, handle_signals: bool = True) -> None:
     """Serve the daemon (the account `daemon_uid`) until stopped. As its own
     process it stops on SIGTERM / SIGINT; inside the daemon (`handle_signals`
@@ -115,12 +141,21 @@ async def run_spawner(socket_path: str, daemon_uid: int, handle_signals: bool = 
     path = Path(socket_path)
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
-    listener = await anyio.create_unix_listener(path)
     # Only the daemon's account can connect; the peer check below is the rule,
-    # this keeps everyone else from reaching it at all.
+    # this keeps everyone else from reaching it at all. Changed after it is
+    # made, by name: safe as the folder is root's (prepare_runtime), or, inside
+    # a person's daemon, theirs.
+    listener = await anyio.create_unix_listener(path, mode=0o600)
     os.chown(path, daemon_uid, -1)
-    os.chmod(path, 0o600)
     logger.info("Spawner listening on %s for uid %d", path, daemon_uid)
+    try:
+        await _serve(listener, path, daemon_uid, handle_signals)
+    finally:
+        # Gone with the spawner: what waits for it waits for a new one.
+        path.unlink(missing_ok=True)
+
+
+async def _serve(listener, path: Path, daemon_uid: int, handle_signals: bool) -> None:
     async with listener, anyio.create_task_group() as tg:
         tg.start_soon(listener.serve, lambda stream: _connection(stream, daemon_uid))
         if not handle_signals:
@@ -131,6 +166,9 @@ async def run_spawner(socket_path: str, daemon_uid: int, handle_signals: bool = 
         with anyio.open_signal_receiver(signal.SIGTERM, signal.SIGINT) as signals:
             async for sig in signals:
                 logger.info("Spawner stopping (signal %d)", sig)
+                # Its name first: no one new reaches it, and what waits for
+                # the spawner waits from now, not once the servers are ended.
+                path.unlink(missing_ok=True)
                 tg.cancel_scope.cancel()
                 break
 
@@ -182,6 +220,8 @@ async def _start(request: StartRequest, daemon_uid: int):
             process = subprocess.Popen(
                 [shutil.which(command[0], path=env.get("PATH")) or command[0], *command[1:]],
                 stdin=server_end, stdout=server_end, env=env,
+                # Into the spawner's log, not the file or journal it inherits.
+                stderr=subprocess.PIPE,
                 # Its own process group, so ending it reaches what it started.
                 start_new_session=True,
                 **(run_as(owner) if owner.pw_uid != os.geteuid() else {}),
@@ -190,7 +230,21 @@ async def _start(request: StartRequest, daemon_uid: int):
             daemon_end.close()
             raise
     logger.info("Started %s as %s (pid %d)", command[0], owner.pw_name, process.pid)
+    threading.Thread(target=_log_stderr, args=(process,), daemon=True).start()
     return process, daemon_end
+
+
+_STDERR_LINE = 64 * 1024
+
+
+def _log_stderr(process: subprocess.Popen) -> None:
+    """A server's stderr, a line at a time, until it exits. A line is cut at
+    _STDERR_LINE: output without newlines must not fill the spawner's memory."""
+    name = os.path.basename(process.args[0])
+    with process.stderr:
+        for line in iter(lambda: process.stderr.readline(_STDERR_LINE), b""):
+            logger.info("[%s %d] %s", name, process.pid,
+                        line.decode(errors="replace").rstrip())
 
 
 def _stop(process: subprocess.Popen) -> None:

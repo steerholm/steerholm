@@ -1,6 +1,6 @@
 """The system install's desired state on Linux, with the system commands
 recorded instead of run. The real thing, as root on a real machine, is the
-e2e-installed job's (tests/ci/e2e_installed.sh)."""
+e2e-installed job's (tests/ci/e2e_system.sh)."""
 import os
 import stat
 import subprocess
@@ -19,7 +19,6 @@ def system(tmp_path, monkeypatch):
     """The machine's folders under tmp_path, and every command recorded; the
     account and group exist once their add command has run."""
     monkeypatch.setattr(machine_linux, "UNIT_DIR", tmp_path / "units")
-    monkeypatch.setattr(machine_linux, "TMPFILES", tmp_path / "tmpfiles.d" / "steerholm.conf")
     monkeypatch.setattr(machine_linux, "ENVIRONMENT", tmp_path / "etc" / "environment")
     monkeypatch.setattr(machine_linux, "system_store", lambda: tmp_path / "store")
     monkeypatch.setattr(machine_linux, "system_runtime", lambda: tmp_path / "run")
@@ -47,7 +46,6 @@ def test_the_desired_state(system):
     assert ["usermod", "-a", "-G", "steerholm", "ana"] in commands
     assert stat.S_IMODE((root / "store").stat().st_mode) == 0o700
     machine_linux.shutil.chown.assert_called_with(root / "store", "steerholm", "steerholm")
-    assert (root / "tmpfiles.d" / "steerholm.conf").read_text() == f"d {root / 'run'} 0750 steerholm steerholm -\n"
     assert stat.S_IMODE((root / "etc" / "environment").stat().st_mode) == 0o600
     daemon = (root / "units" / "steerholm.service").read_text()
     assert "User=steerholm" in daemon and "ExecStart=/usr/local/bin/holm serve" in daemon
@@ -179,11 +177,13 @@ class TestASetupThatFails:
         store.mkdir()
         return machine, services, calls, store
 
-    @pytest.mark.parametrize("where", ["apply", "move"])
+    @pytest.mark.parametrize("where", ["stop", "apply", "move"])
     def test_the_services_run_again(self, setup, monkeypatch, where):
         machine, services, calls, store = setup
         boom = RuntimeError("it failed")
-        if where == "apply":
+        if where == "stop":                     # part way: one service down
+            services.stop.side_effect = lambda: (calls.append("stop"), (_ for _ in ()).throw(boom))
+        elif where == "apply":
             services.apply.side_effect = boom
         else:
             monkeypatch.setattr(machine.per_user_install, "run", MagicMock(side_effect=boom))
@@ -248,3 +248,19 @@ class TestTheRefusalSaysWhy:
         from steerholm import admin
         monkeypatch.setattr(grp, "getgrnam", MagicMock(side_effect=KeyError("steerholm")))
         assert admin._refusal() == admin.NOT_ALLOWED
+
+
+def test_the_services_run_the_file_not_the_link_to_it(tmp_path, monkeypatch):
+    # /usr/local/bin/holm links to the file in root's folder, which the
+    # services run: /usr/local/bin can be a person's.
+    import sys
+    from steerholm import machine
+    real = tmp_path / "steerholm" / "holm"
+    real.parent.mkdir()
+    real.write_text("")
+    link = tmp_path / "bin" / "holm"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(link))
+    assert machine.binary() == str(real)

@@ -88,6 +88,12 @@ def system_runtime() -> Path:
     return Path("/var/run/steerholm" if sys.platform == "darwin" else "/run/steerholm")
 
 
+def system_logs() -> Path:
+    """The system install's logs on macOS, which no journal keeps: the
+    daemon's and the spawner's, each rotated by itself."""
+    return Path("/Library/Logs/Steerholm")
+
+
 def _get_config_dir() -> Path:
     """Where the state is: STEERHOLM_CONFIG_DIR when set (a separate daemon for
     testing); the system store for the system install's daemon; the account's

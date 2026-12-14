@@ -87,5 +87,5 @@ def test_status_says_when_the_caller_is_not_allowed_rather_than_blame_the_daemon
         raise admin.AdminError(admin.NOT_ALLOWED)
     monkeypatch.setattr(m.admin, "request", refused)
     result = runner.invoke(app, ["status"])
-    assert result.exit_code == 1
+    assert result.exit_code == 4                    # LSB: unknown, not "failed"
     assert "cannot serve" not in result.output and "steerholm group" in result.output

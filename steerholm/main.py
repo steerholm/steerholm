@@ -45,6 +45,9 @@ def _root(
     # every command (gateway.run_daemon).
     if ctx.invoked_subcommand in (None, "update", "version", "serve", "spawner", "setup"):
         return
+    # As root (sudo keeps HOME on macOS): no per-user cache written as root.
+    if getattr(os, "geteuid", lambda: 1)() == 0:
+        return
     ctx.call_on_close(_maybe_notify_update)
 
 
@@ -551,6 +554,7 @@ def serve(
     import sys
     import logging
 
+    _log_to_file_on_macos("daemon.log")
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
     serve_host = host or DEFAULT_HOST
@@ -597,6 +601,7 @@ def setup_command():
 def _report_daemon() -> None:
     """The daemon's status once its service is started: running, or why not."""
     import time
+    from .machine import services
     for _ in range(40):
         try:
             admin.request("ping")
@@ -608,8 +613,8 @@ def _report_daemon() -> None:
             raise typer.Exit(code=1)
         except admin.DaemonNotRunning:
             time.sleep(0.5)
-    err_console.print("[bold red]The daemon did not start.[/bold red] "
-                      "See: journalctl -u steerholm")
+    err_console.print(f"[bold red]The daemon did not start.[/bold red] "
+                      f"See: {escape(services().LOG_HINT)}")
     raise typer.Exit(code=1)
 
 
@@ -621,20 +626,45 @@ def spawner(
     system install's service (Linux and macOS); not for people to run."""
     import logging
     import sys
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     if os.name == "nt":
+        logging.basicConfig(level=logging.INFO, stream=sys.stderr)
         _run_windows_spawner(daemon_account)
         return
     import anyio
-    from .spawner import DEFAULT_SOCKET, run_spawner
+    from .spawner import DEFAULT_SOCKET, prepare_runtime, run_spawner
     import pwd
     try:
         uid = (pwd.getpwuid(int(daemon_account)) if daemon_account.isdigit()
                else pwd.getpwnam(daemon_account)).pw_uid
     except KeyError:
+        # Before the output goes to the log: said to whoever ran it.
         err_console.print(f"[bold red]Error:[/bold red] No account '{escape(daemon_account)}'.")
         raise typer.Exit(code=2)
+    if sys.platform == "darwin":
+        _log_to_file_on_macos("spawner.log")
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    prepare_runtime(uid)
     anyio.run(run_spawner, DEFAULT_SOCKET, uid)
+
+
+def _system_daemon_on_macos() -> bool:
+    """The system install's daemon on macOS, not a person's own `holm serve`."""
+    from .config import is_steerholm_service, own_identity
+    return sys.platform == "darwin" and is_steerholm_service(own_identity())
+
+
+def _log_to_file_on_macos(name: str) -> None:
+    """The system install's services on macOS: no journal keeps their output,
+    and launchd cannot be told to reopen a file rotated under it."""
+    from .config import system_logs
+    if sys.platform != "darwin":
+        return
+    if name == "daemon.log" and not _system_daemon_on_macos():
+        return                                  # a person's own `holm serve`
+    from .daemonlog import to_file
+    # Each in a folder of its own: the root spawner's is root's alone, as the
+    # servers' stderr is in its log.
+    to_file(str(system_logs() / ("spawner" if name == "spawner.log" else "daemon")), name)
 
 
 def _run_windows_spawner(daemon_account: str) -> None:
@@ -691,8 +721,7 @@ def start():
     if sys.platform == "linux":
         _systemctl("start", "steerholm")
     elif sys.platform == "darwin":
-        plist = f"{Path.home()}/Library/LaunchAgents/dev.steerholm.daemon.plist"
-        subprocess.run(["launchctl", "load", plist], check=True, env=child_env())
+        _launchd("start")
     elif sys.platform == "win32":
         import time
         from .config import DEFAULT_HOST, DEFAULT_PORT
@@ -730,6 +759,27 @@ def _systemctl(*args: str) -> None:
         raise typer.Exit(code=1)
 
 
+def _launchd(action: str) -> None:
+    """The system install's LaunchDaemons: as root, asking for it with sudo
+    once, for the whole command: a sudo refused is the command's failure."""
+    import subprocess
+    from . import machine_macos
+    # As systemctl says of a unit that is not there, before asking for sudo.
+    if not machine_macos.installed():
+        err_console.print("[bold red]Error:[/bold red] No system install of Steerholm here: "
+                          f"{escape(str(machine_macos.PLIST_DIR / (machine_macos.DAEMON + '.plist')))} "
+                          "not found.")
+        raise typer.Exit(code=1)
+    if getattr(os, "geteuid", lambda: 0)() != 0:
+        from .machine import binary
+        raise typer.Exit(code=subprocess.run(["sudo", binary(), action], env=child_env()).returncode)
+    try:
+        getattr(machine_macos, action)()
+    except RuntimeError as e:
+        err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def stop():
     """Stop the Steerholm daemon via the platform service manager."""
@@ -739,8 +789,7 @@ def stop():
     if sys.platform == "linux":
         _systemctl("stop", "steerholm", "steerholm-spawner")
     elif sys.platform == "darwin":
-        plist = f"{Path.home()}/Library/LaunchAgents/dev.steerholm.daemon.plist"
-        subprocess.run(["launchctl", "unload", plist], check=True, env=child_env())
+        _launchd("stop")
     elif sys.platform == "win32":
         import time
         import getpass
@@ -792,42 +841,46 @@ def status():
         # daemon's own check of the account database.
         if isinstance(e, admin.NotAllowed) or str(e) == admin.NOT_ALLOWED:
             err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
-        else:
-            err_console.print(f"[bold red]The daemon is running but cannot serve:[/bold red] "
-                              f"{escape(str(e))}")
+            raise typer.Exit(code=4)        # LSB: status unknown (not allowed to tell)
+        err_console.print(f"[bold red]The daemon is running but cannot serve:[/bold red] "
+                          f"{escape(str(e))}")
         raise typer.Exit(code=1)
     except admin.DaemonNotRunning:
         pass
 
+    # It did not answer: what the service manager says of it, the same on
+    # every OS, with the LSB status codes (0 running, 1 failed, 3 not running,
+    # 4 unknown).
     if sys.platform == "linux":
         result = subprocess.run(
             ["systemctl", "is-active", "steerholm"],
             capture_output=True, text=True, env=child_env(),
         )
-        state = result.stdout.strip()
-        if state == "active":
-            console.print("[bold green]Daemon is running.[/bold green]")
-        else:
-            console.print(f"[yellow]Daemon is {state}.[/yellow]")
+        # "activating": waiting out RestartSec after a failure.
+        state = {"active": "running", "activating": "restarting",
+                 "failed": "failed"}.get(result.stdout.strip(), "stopped")
     elif sys.platform == "darwin":
-        result = subprocess.run(
-            ["launchctl", "list", "dev.steerholm.daemon"],
-            capture_output=True, text=True, env=child_env(),
-        )
-        if result.returncode == 0:
-            console.print("[bold green]Daemon is running.[/bold green]")
-        else:
-            console.print("[yellow]Daemon is not running.[/yellow]")
+        from . import machine_macos
+        state = machine_macos.state()
     elif sys.platform == "win32":
         # Check the daemon directly (locale-proof, unlike parsing schtasks text).
         from .config import DEFAULT_HOST, DEFAULT_PORT
         if _daemon_up(DEFAULT_HOST, DEFAULT_PORT):
             console.print("[bold green]Daemon is running.[/bold green]")
-        else:
-            console.print("[yellow]Daemon is not running.[/yellow]")
+            return
+        state = "stopped"
     else:
         console.print("[bold red]Unsupported platform.[/bold red]")
         raise typer.Exit(1)
+    from .machine import services
+    if state == "stopped":
+        console.print("[yellow]Daemon is not running.[/yellow]")
+        raise typer.Exit(code=3)
+    # Started, and not (yet) serving: on macOS, waiting for the spawner.
+    said = {"running": "is running but not answering", "restarting": "is restarting after a failure",
+            "failed": "has failed"}[state]
+    err_console.print(f"[bold red]Daemon {said}.[/bold red] See: {escape(services().LOG_HINT)}")
+    raise typer.Exit(code=1)
 
 
 # ─── Agents ──────────────────────────────────────────────────────────

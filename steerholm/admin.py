@@ -69,15 +69,21 @@ def socket_path():
     """Where this daemon serves: the system install's in the system runtime
     folder, any other in its own folder."""
     if _config.is_steerholm_service(own_identity()):
-        return _config.system_runtime() / "admin.sock"
+        return _system_socket()
     return _config.CONFIG_DIR / "admin.sock"
+
+
+def _system_socket():
+    # The runtime folder is root's (the spawner's socket); the daemon's own
+    # socket is in its subfolder.
+    return _config.system_runtime() / "daemon" / "admin.sock"
 
 
 def daemon_socket():
     """Where the CLI finds the daemon: the system install's whenever the
     machine has it, else the caller's own (`holm serve`)."""
     system = _config.system_runtime()
-    return system / "admin.sock" if system.is_dir() else socket_path()
+    return _system_socket() if system.is_dir() else socket_path()
 
 
 def channel_name() -> str:

@@ -40,6 +40,38 @@ def test_write_atomic_is_owner_only(tmp_path):
     assert target.stat().st_mode & 0o777 == 0o600
 
 
+@pytest.mark.skipif(os.name == "nt", reason="links planted by another account: POSIX")
+def test_write_atomic_follows_no_link_left_where_it_writes(tmp_path):
+    # Root writing in a folder another account controls: a link that account
+    # put at the old fixed temp name, or any name, leads nowhere.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("not to be touched")
+    store = tmp_path / "store"
+    store.mkdir()
+    target = store / "installed-version"
+    (store / f"installed-version.{os.getpid()}.tmp").symlink_to(elsewhere)
+    files.write_atomic(target, "1.0\n")
+    assert elsewhere.read_text() == "not to be touched"
+    assert target.read_text() == "1.0\n" and not target.is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners")
+def test_write_atomic_gives_the_file_to_its_owner_as_written(tmp_path):
+    target = tmp_path / "environment"
+    with mock.patch.object(files.os, "fchown") as fchown:
+        files.write_atomic(target, "x", owner=(498, 20))
+    assert fchown.call_args.args[1:] == (498, 20)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_write_atomic_ignores_a_chmod_failure(tmp_path):
+    # A filesystem without modes (exFAT, some network homes): written all the same.
+    target = tmp_path / "config.json"
+    with mock.patch.object(files.os, "fchmod", side_effect=OSError("not supported")):
+        files.write_atomic(target, "new")
+    assert target.read_text() == "new"
+
+
 def test_restrict_ignores_a_chmod_failure(tmp_path):
     with mock.patch.object(files.os, "chmod", side_effect=OSError("read-only")):
         files.restrict(tmp_path / "missing", 0o600)
