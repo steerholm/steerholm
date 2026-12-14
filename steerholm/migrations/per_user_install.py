@@ -119,6 +119,8 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
     (`systemctl --user -M` needs systemd 248; Ubuntu 20.04 has 245). macOS: a
     LaunchAgent, in their GUI session or, signed in only remotely, their user
     domain."""
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        return                              # Windows: its own step; a SID, not a uid
     uid = int(identity[4:])
     if sys.platform.startswith("linux"):
         import pwd
@@ -152,8 +154,6 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
             else:
                 raise RuntimeError("Your per-user Steerholm daemon did not stop.")
             agent.unlink()
-    else:
-        return
     old = home / ".local" / "bin" / "holm"
     if _is_executable_file(old):
         old.unlink()
