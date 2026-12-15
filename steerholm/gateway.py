@@ -3,6 +3,7 @@ import hashlib
 import logging
 import os
 import socket
+import sys
 import time
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
@@ -191,24 +192,67 @@ async def _serve_unusable_state(reason: str) -> None:
 
 
 def _refuse_if_port_taken(host: str, port: int) -> None:
-    """Exit if something already holds host:port."""
+    """Exit if something already holds host:port: a listener. Connections
+    still closing on it (TIME_WAIT, from a daemon that has ended) hold it only
+    until the system releases them, which is waited for."""
+    deadline = time.monotonic() + _time_wait()
+    said = False
+    while True:
+        try:
+            _bind(host, port)
+            return
+        except OSError as e:
+            if e.errno not in (98, 48, 10048):
+                raise
+        if _listened_on(host, port) or time.monotonic() > deadline:
+            logger.error(f"Port {port} is already in use. Is another Steerholm instance running?")
+            logger.error("Check with: holm status")
+            logger.error("Or use a different port: holm serve --port <port>")
+            raise SystemExit(1)
+        if not said:
+            logger.info(f"Port {port} is held by connections the system is still closing; "
+                        "waiting for it.")
+            said = True
+        time.sleep(0.2)
+
+
+def _bind(host: str, port: int) -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         # SO_REUSEADDR lets the daemon rebind over a predecessor's TIME_WAIT
-        # sockets after a restart (e.g. `holm update`) — without it this bind
-        # fails EADDRINUSE for ~60s after the old daemon served traffic, even
-        # though nothing is listening. Unix only: on Windows SO_REUSEADDR has
-        # port-hijack semantics (uvicorn's own bind sets it the same way).
+        # sockets on Linux. Not on macOS, where that takes SO_REUSEPORT on the
+        # closing socket too: there they are waited for. Unix only: on Windows
+        # SO_REUSEADDR has port-hijack semantics (uvicorn's own bind sets it
+        # the same way).
         if os.name != "nt":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+
+
+def _listened_on(host: str, port: int) -> bool:
+    """Whether a process listens there: it accepts, or is too busy to refuse."""
+    target = "127.0.0.1" if host in ("", "0.0.0.0") else host
+    try:
+        with socket.create_connection((target, port), timeout=1):
+            return True
+    except ConnectionRefusedError:
+        return False
+    except OSError:
+        return True
+
+
+def _time_wait() -> float:
+    """How long the system keeps a closed connection's port: twice the maximum
+    segment lifetime (macOS: net.inet.tcp.msl, in ms), 60s on Linux."""
+    if sys.platform == "darwin":
+        import subprocess
+        from .childenv import child_env
         try:
-            sock.bind((host, port))
-        except OSError as e:
-            if e.errno in (98, 48, 10048):
-                logger.error(f"Port {port} is already in use. Is another Steerholm instance running?")
-                logger.error("Check with: holm status")
-                logger.error("Or use a different port: holm serve --port <port>")
-                raise SystemExit(1)
-            raise
+            return 2 * int(subprocess.run(["sysctl", "-n", "net.inet.tcp.msl"],
+                                          capture_output=True, text=True,
+                                          env=child_env()).stdout) / 1000
+        except ValueError:
+            pass
+    return 60.0
 
 
 class SteerholmGateway:

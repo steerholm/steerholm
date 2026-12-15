@@ -2076,3 +2076,40 @@ def test_the_spawner_refuses_an_unknown_daemon_account(monkeypatch):
     assert log_files == []                              # said to whoever ran it
     assert result.exit_code == 2
     assert "No account" in result.output
+
+
+class TestSetupReportsTheDaemon:
+    """`holm setup` waits for the daemon as long as its service runs it, and
+    says at once when the service has it ended."""
+
+    @pytest.fixture
+    def waiting(self, monkeypatch):
+        from steerholm import admin
+        monkeypatch.setattr(m.sys, "platform", "darwin")
+        monkeypatch.setattr("time.sleep", lambda _: None)
+        answers = []
+
+        def ping(_):
+            if not answers or not answers.pop(0):
+                raise admin.DaemonNotRunning()
+        monkeypatch.setattr(m.admin, "request", ping)
+        return answers
+
+    def test_a_daemon_slow_to_answer_is_waited_for(self, waiting, monkeypatch):
+        # Past the 20s setup gave it: waiting for its port, a running service.
+        waiting.extend([False] * 100 + [True])
+        monkeypatch.setattr(m, "_service_state", lambda: "running")
+        m._report_daemon()
+        assert not waiting
+
+    def test_a_service_that_ended_is_said_at_once(self, waiting, monkeypatch):
+        asked = []
+        monkeypatch.setattr(m, "_service_state", lambda: asked.append(1) or "restarting")
+        with pytest.raises(m.typer.Exit):
+            m._report_daemon()
+        assert len(asked) == 1
+
+    def test_a_daemon_stuck_is_given_up_on(self, waiting, monkeypatch):
+        monkeypatch.setattr(m, "_service_state", lambda: "running")
+        with pytest.raises(m.typer.Exit):
+            m._report_daemon()

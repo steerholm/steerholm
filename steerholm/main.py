@@ -599,10 +599,13 @@ def setup_command():
 
 
 def _report_daemon() -> None:
-    """The daemon's status once its service is started: running, or why not."""
+    """The daemon's status once its service is started: running, or why not.
+    Waited for as long as its service runs it: it may wait for the spawner, or
+    for its port (connections still closing on it); a service that ended is
+    said at once. The limit is only for a daemon stuck."""
     import time
     from .machine import services
-    for _ in range(40):
+    for _ in range(240):
         try:
             admin.request("ping")
             console.print("[bold green]Steerholm is running.[/bold green]")
@@ -612,6 +615,8 @@ def _report_daemon() -> None:
                               f"{escape(str(e))}")
             raise typer.Exit(code=1)
         except admin.DaemonNotRunning:
+            if sys.platform != "win32" and _service_state() in ("restarting", "failed"):
+                break
             time.sleep(0.5)
     err_console.print(f"[bold red]The daemon did not start.[/bold red] "
                       f"See: {escape(services().LOG_HINT)}")
@@ -824,11 +829,23 @@ def stop():
     console.print("[bold green]Daemon stopped.[/bold green]")
 
 
+def _service_state() -> str:
+    """The daemon's service as its manager tells it: running, restarting (it
+    ended, and is started again), failed, or stopped. Linux and macOS."""
+    if sys.platform == "darwin":
+        from . import machine_macos
+        return machine_macos.state()
+    import subprocess
+    result = subprocess.run(["systemctl", "is-active", "steerholm"],
+                            capture_output=True, text=True, env=child_env())
+    # "activating": waiting out RestartSec after a failure.
+    return {"active": "running", "activating": "restarting",
+            "failed": "failed"}.get(result.stdout.strip(), "stopped")
+
+
 @app.command()
 def status():
     """Check if the Steerholm daemon is running."""
-    import subprocess
-    import sys
 
     # The daemon itself first: it can be running and unable to use its stored
     # data, which it says, and the service manager would call "active".
@@ -851,24 +868,15 @@ def status():
     # It did not answer: what the service manager says of it, the same on
     # every OS, with the LSB status codes (0 running, 1 failed, 3 not running,
     # 4 unknown).
-    if sys.platform == "linux":
-        result = subprocess.run(
-            ["systemctl", "is-active", "steerholm"],
-            capture_output=True, text=True, env=child_env(),
-        )
-        # "activating": waiting out RestartSec after a failure.
-        state = {"active": "running", "activating": "restarting",
-                 "failed": "failed"}.get(result.stdout.strip(), "stopped")
-    elif sys.platform == "darwin":
-        from . import machine_macos
-        state = machine_macos.state()
-    elif sys.platform == "win32":
+    if sys.platform == "win32":
         # Check the daemon directly (locale-proof, unlike parsing schtasks text).
         from .config import DEFAULT_HOST, DEFAULT_PORT
         if _daemon_up(DEFAULT_HOST, DEFAULT_PORT):
             console.print("[bold green]Daemon is running.[/bold green]")
             return
         state = "stopped"
+    elif sys.platform in ("linux", "darwin"):
+        state = _service_state()
     else:
         console.print("[bold red]Unsupported platform.[/bold red]")
         raise typer.Exit(1)
