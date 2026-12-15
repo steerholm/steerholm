@@ -9,6 +9,8 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import bcrypt
@@ -268,3 +270,38 @@ class TestSetup:
         result = self.runner.invoke(app, ["setup"])
         assert result.exit_code == 0 and result.output == ""
         assert {p: p.read_bytes() for p in store.rglob("*") if p.is_file()} == before
+
+
+
+@pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "darwin"),
+                    reason="pgrep")
+class TestRuns:
+    """`_runs` finds a process of the account by the file it runs, matched
+    whole, characters a pattern would read included."""
+
+    @staticmethod
+    def _sleeper(path):
+        path.parent.mkdir(exist_ok=True)
+        shutil.copy(shutil.which("sleep"), path)
+        return subprocess.Popen([str(path), "30"])
+
+    def test_a_process_running_it_until_it_ends(self, tmp_path):
+        binary = tmp_path / "a dir.(x)" / "holm"
+        proc = self._sleeper(binary)
+        try:
+            assert per_user_install._runs(os.getuid(), binary)
+        finally:
+            proc.kill()
+            proc.wait()
+        assert not per_user_install._runs(os.getuid(), binary)
+
+    def test_not_another_file_or_account(self, tmp_path):
+        binary = tmp_path / "bin" / "holm"
+        proc = self._sleeper(binary.with_name("holmx"))
+        try:
+            assert not per_user_install._runs(os.getuid(), binary)
+            assert per_user_install._runs(os.getuid(), binary.with_name("holmx"))
+            assert not per_user_install._runs(os.getuid() + 1, binary.with_name("holmx"))
+        finally:
+            proc.kill()
+            proc.wait()

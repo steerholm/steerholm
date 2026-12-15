@@ -169,7 +169,7 @@ class TestThePerUserDaemonRetires:
         old.write_bytes(b"\xcf\xfa\xed\xfe the per-user binary")
         run = MagicMock(return_value=MagicMock(returncode=0))
         monkeypatch.setattr(per_user_install.subprocess, "run", run)
-        monkeypatch.setattr(per_user_install, "_launchd_has", lambda service: False)
+        monkeypatch.setattr(per_user_install, "_runs", lambda uid, binary: False)
         return tmp_path, agent, old, run
 
     def test_its_agent_and_binary_go(self, home):
@@ -181,21 +181,24 @@ class TestThePerUserDaemonRetires:
             ["launchctl", "bootout", "user/501/dev.steerholm.daemon"]]
 
     def test_its_daemon_is_gone_before_the_move(self, home, monkeypatch):
+        # launchd drops the job before its processes end.
         root, agent, old, _ = home
-        alive = ["gui/501/dev.steerholm.daemon"] * 3                # ending, for a while
-        monkeypatch.setattr(per_user_install, "_launchd_has",
-                            lambda service: bool(alive) and alive.pop() == service)
+        asked = []
+        alive = [True] * 3                                          # ending, for a while
+        monkeypatch.setattr(per_user_install, "_runs", lambda uid, binary: (
+            asked.append((uid, binary)) or (bool(alive) and alive.pop())))
         monkeypatch.setattr(per_user_install.time, "sleep", lambda _: None)
         per_user_install._retire_per_user_daemon("uid:501", root)
-        assert not alive and not agent.exists()
+        assert not alive and not old.exists()
+        assert asked[0] == (501, old)
 
     def test_a_daemon_that_does_not_end_fails_setup(self, home, monkeypatch):
-        root, agent, _, _ = home
-        monkeypatch.setattr(per_user_install, "_launchd_has", lambda service: True)
+        root, agent, old, _ = home
+        monkeypatch.setattr(per_user_install, "_runs", lambda uid, binary: True)
         monkeypatch.setattr(per_user_install.time, "sleep", lambda _: None)
         with pytest.raises(RuntimeError, match="did not stop"):
             per_user_install._retire_per_user_daemon("uid:501", root)
-        assert agent.exists()                                       # nothing moved; rerun
+        assert old.exists()                                         # nothing moved; rerun
 
     def test_a_holm_pip_installed_there_is_kept(self, home):
         root, agent, old, _ = home

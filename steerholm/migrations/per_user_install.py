@@ -122,6 +122,7 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
     if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
         return                              # Windows: its own step; a SID, not a uid
     uid = int(identity[4:])
+    old = home / ".local" / "bin" / "holm"
     if sys.platform.startswith("linux"):
         import pwd
         unit = home / ".config" / "systemd" / "user" / "steerholm.service"
@@ -132,6 +133,7 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
             # is the daemon it runs.
             subprocess.run(as_person + ["disable", "--now", "steerholm"],
                            capture_output=True, env=child_env())
+            _wait_until_ended(uid, old)
             unit.unlink()
             subprocess.run(as_person + ["daemon-reload"], capture_output=True,
                            env=child_env())
@@ -144,24 +146,29 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
             for domain in domains:
                 subprocess.run(["launchctl", "bootout", f"{domain}/dev.steerholm.daemon"],
                                capture_output=True, env=child_env())
-            # bootout can return while the daemon is still ending, still
-            # writing their folder: it is moved once the daemon is gone. Longer
-            # than launchd gives a job to exit (20s) before it kills it.
-            for _ in range(300):
-                if not any(_launchd_has(f"{d}/dev.steerholm.daemon") for d in domains):
-                    break
-                time.sleep(0.1)
-            else:
-                raise RuntimeError("Your per-user Steerholm daemon did not stop.")
+            _wait_until_ended(uid, old)
             agent.unlink()
-    old = home / ".local" / "bin" / "holm"
     if _is_executable_file(old):
         old.unlink()
 
 
-def _launchd_has(service: str) -> bool:
-    return subprocess.run(["launchctl", "print", service], capture_output=True,
-                          env=child_env()).returncode == 0
+def _wait_until_ended(uid: int, binary: Path) -> None:
+    """A stop can return while the daemon is still ending (launchd drops the
+    job first), still holding the port and writing their folder: it is moved
+    once no process of theirs runs the old binary, the frozen build's child
+    included. Longer than launchd gives a job to exit (20s) before it kills it."""
+    for _ in range(300):
+        if not _runs(uid, binary):
+            return
+        time.sleep(0.1)
+    raise RuntimeError("Your per-user Steerholm daemon did not stop.")
+
+
+def _runs(uid: int, binary: Path) -> bool:
+    """Whether a process of this account runs this file."""
+    exact = "".join("\\" + c if c in ".[]()*+?{}|^$\\" else c for c in str(binary))
+    return subprocess.run(["pgrep", "-U", str(uid), "-f", f"^{exact}( |$)"],
+                          capture_output=True, env=child_env()).returncode == 0
 
 
 # ELF; Mach-O 64-bit, and universal.

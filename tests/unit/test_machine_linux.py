@@ -115,6 +115,7 @@ class TestThePerUserDaemonRetires:
         old.write_bytes(b"\x7fELF the per-user binary")
         run = MagicMock(return_value=MagicMock(returncode=0))
         monkeypatch.setattr(per_user_install.subprocess, "run", run)
+        monkeypatch.setattr(per_user_install, "_runs", lambda uid, binary: False)
         return tmp_path, unit, old, run
 
     def test_its_service_and_binary_go(self, home):
