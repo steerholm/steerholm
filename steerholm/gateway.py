@@ -229,10 +229,11 @@ def _bind(host: str, port: int) -> None:
 
 
 def _listened_on(host: str, port: int) -> bool:
-    """Whether a process listens there: it accepts, or is too busy to refuse."""
+    """Whether a process listens there: it accepts, or is too busy to refuse.
+    Windows refuses a port nothing listens on only after retrying for ~2s."""
     target = "127.0.0.1" if host in ("", "0.0.0.0") else host
     try:
-        with socket.create_connection((target, port), timeout=1):
+        with socket.create_connection((target, port), timeout=5):
             return True
     except ConnectionRefusedError:
         return False
