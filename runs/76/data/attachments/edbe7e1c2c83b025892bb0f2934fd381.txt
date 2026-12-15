@@ -1,0 +1,2 @@
+INFO     steerholm.spawner:spawner.py:150 Spawner listening on /tmp/spp_g586cc/s for uid 502
+WARNING  steerholm.spawner:spawner.py:188 Refused a connection from uid 501

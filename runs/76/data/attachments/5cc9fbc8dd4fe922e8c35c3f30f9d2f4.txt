@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:1042 Listening on http://127.0.0.1:0/mcp
+ERROR    steerholm:gateway.py:1049 Another Steerholm daemon is already running for this account.

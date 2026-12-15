@@ -1,0 +1,1 @@
+{"id":"10b6d221f0d8924461410f5b3f0d1147.ca21c6802d45b2b1d586144dfbba2fff","fullName":"tests.unit.test_machine_macos#test_the_daemons_state","name":"test_the_daemons_state[0-system/dev.steerholm.daemon = {\\n\\tstate = spawn scheduled\\n-restarting]","status":"passed","testResultsByEnv":{"default":"a5ffd0281b9afc8ded10a95ae41562f6"}}

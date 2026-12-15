@@ -1,0 +1,1 @@
+INFO     steerholm.spawner:spawner.py:150 Spawner listening on /tmp/spnfri_di0/s for uid 1001
