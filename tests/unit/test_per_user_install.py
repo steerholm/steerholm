@@ -281,9 +281,11 @@ class TestRuns:
 
     @staticmethod
     def _sleeper(path):
+        # Not a copy of sleep: on Ubuntu 26.04 it is a multi-call binary
+        # that goes by the name it is run as.
         path.parent.mkdir(exist_ok=True)
-        shutil.copy(shutil.which("sleep"), path)
-        return subprocess.Popen([str(path), "30"])
+        os.symlink(sys.executable, path)
+        return subprocess.Popen([str(path), "-c", "import time; time.sleep(30)"])
 
     def test_a_process_running_it_until_it_ends(self, tmp_path):
         binary = tmp_path / "a dir.(x)" / "holm"
