@@ -117,6 +117,10 @@ else
       /Library/Logs/Steerholm/daemon.err /Library/Logs/Steerholm/daemon/daemon.log 2>&1 || true
     echo "── holding 4767:"; sudo lsof -nP -iTCP:4767 -sTCP:LISTEN || true
     echo "── holm processes:"; ps -axo pid,ppid,uid,args | grep -i '[h]olm' || true
+    echo "── sockets on 4767:"; netstat -anp tcp | grep -F '.4767 ' || true
+    local bind='import socket; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 4767)); print("bound")'
+    echo "── bind as _steerholm:"; sudo -u _steerholm /usr/bin/python3 -c "$bind" 2>&1 | tail -1 || true
+    echo "── bind as root:"; sudo /usr/bin/python3 -c "$bind" 2>&1 | tail -1 || true
   }
   trust_ca() {
     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$1"
