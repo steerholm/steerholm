@@ -281,9 +281,13 @@ class TestRuns:
 
     @staticmethod
     def _sleeper(path):
-        # Not a copy of sleep: on Ubuntu 26.04 it is a multi-call binary
-        # that goes by the name it is run as.
+        # A program that keeps the name it is run as: on Ubuntu 26.04 sleep is
+        # a multi-call binary that goes by it, and macOS's Python (a
+        # framework build) starts itself again under another.
         path.parent.mkdir(exist_ok=True)
+        if sys.platform == "darwin":
+            shutil.copy("/bin/sleep", path)
+            return subprocess.Popen([str(path), "30"])
         os.symlink(sys.executable, path)
         return subprocess.Popen([str(path), "-c", "import time; time.sleep(30)"])
 
