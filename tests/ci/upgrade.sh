@@ -26,7 +26,7 @@ emit() { python3 tests/smoke/scenario.py emit --alluredir "$AR" --allure-os "$OS
   --allure-suite Upgrade --allure-name "$1 $NAME" --status "$2" || true; }
 check() {
   local name="$1"; shift
-  if "$@"; then emit "$name" passed; else emit "$name" failed; echo "FAILED: $name"; ok=0; fi
+  if "$@"; then emit "$name" passed; else emit "$name" failed; echo "FAILED: $name"; ok=0; return 1; fi
 }
 contains() { grep -q -- "$2" <<<"$1"; }
 old_daemon_up() {
@@ -74,6 +74,10 @@ if [ "$OSNAME" = Linux ]; then
     dbus-run-session -- bash -c 'echo pw | gnome-keyring-daemon --unlock --components=secrets >/dev/null; "$@"' _ "$@"
   }
   sha256() { sha256sum "$@"; }
+  diagnose() {
+    systemctl status steerholm steerholm-spawner --no-pager -l 2>&1 | tail -30 || true
+    sudo journalctl -u steerholm -u steerholm-spawner --no-pager -n 60 2>&1 || true
+  }
   trust_ca() {
     sudo cp "$1" /usr/local/share/ca-certificates/steerholm-standin.crt
     sudo update-ca-certificates >/dev/null
@@ -105,6 +109,13 @@ else
   launchctl setenv PYTHON_KEYRING_BACKEND "$PYTHON_KEYRING_BACKEND"
   with_keyring() { "$@"; }
   sha256() { shasum -a 256 "$@"; }
+  diagnose() {
+    for label in dev.steerholm.spawner dev.steerholm.daemon; do
+      sudo launchctl print "system/$label" 2>&1 | head -40 || true
+    done
+    sudo tail -n 60 /Library/Logs/Steerholm/spawner/spawner.log /Library/Logs/Steerholm/spawner/spawner.err \
+      /Library/Logs/Steerholm/daemon.err /Library/Logs/Steerholm/daemon/daemon.log 2>&1 || true
+  }
   trust_ca() {
     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$1"
     sudo tee -a /etc/ssl/cert.pem <"$1" >/dev/null
@@ -169,7 +180,7 @@ fi
 echo "$out"
 
 # ── What they have now ───────────────────────────────────────────────
-check "the system services run" services_run
+check "the system services run" services_run || diagnose
 check "their per-user service is gone" test ! -e "$PER_USER_SERVICE"
 per_user_daemon_gone() { ! per_user_daemon_loaded; }
 check "their per-user daemon is not loaded" per_user_daemon_gone
