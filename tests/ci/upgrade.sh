@@ -115,6 +115,8 @@ else
     done
     sudo tail -n 60 /Library/Logs/Steerholm/spawner/spawner.log /Library/Logs/Steerholm/spawner/spawner.err \
       /Library/Logs/Steerholm/daemon.err /Library/Logs/Steerholm/daemon/daemon.log 2>&1 || true
+    echo "── holding 4767:"; sudo lsof -nP -iTCP:4767 -sTCP:LISTEN || true
+    echo "── holm processes:"; ps -axo pid,ppid,uid,args | grep -i '[h]olm' || true
   }
   trust_ca() {
     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$1"

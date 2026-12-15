@@ -8,6 +8,7 @@ suite's keyring is an empty in-memory one, tests/conftest.py)."""
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -276,38 +277,52 @@ class TestSetup:
 @pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "darwin"),
                     reason="pgrep")
 class TestRuns:
-    """`_runs` finds a process of the account by the file it runs, matched
-    whole, characters a pattern would read included."""
+    """`_runs` finds the account's daemon by the file it runs, matched whole,
+    characters a pattern would read included."""
 
     @staticmethod
-    def _sleeper(path):
-        # A program that keeps the name it is run as: on Ubuntu 26.04 sleep is
-        # a multi-call binary that goes by it, and macOS's Python (a
-        # framework build) starts itself again under another.
+    def _daemon(path):
+        """`<path> serve`, as the per-user service ran it: a copy of bash, which
+        keeps the name it is run as, reading the script `serve`."""
         path.parent.mkdir(exist_ok=True)
-        if sys.platform == "darwin":
-            shutil.copy("/bin/sleep", path)
-            return subprocess.Popen([str(path), "30"])
-        os.symlink(sys.executable, path)
-        return subprocess.Popen([str(path), "-c", "import time; time.sleep(30)"])
+        shutil.copy(shutil.which("bash"), path)
+        (path.parent / "serve").write_text("sleep 30\n")
+        return subprocess.Popen([str(path), "serve"], cwd=path.parent,
+                                start_new_session=True)
+
+    @staticmethod
+    def _end(proc):
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
 
     def test_a_process_running_it_until_it_ends(self, tmp_path):
         binary = tmp_path / "a dir.(x)" / "holm"
-        proc = self._sleeper(binary)
+        proc = self._daemon(binary)
         try:
             assert per_user_install._runs(os.getuid(), binary)
         finally:
-            proc.kill()
-            proc.wait()
+            self._end(proc)
         assert not per_user_install._runs(os.getuid(), binary)
 
     def test_not_another_file_or_account(self, tmp_path):
         binary = tmp_path / "bin" / "holm"
-        proc = self._sleeper(binary.with_name("holmx"))
+        proc = self._daemon(binary.with_name("holmx"))
         try:
             assert not per_user_install._runs(os.getuid(), binary)
             assert per_user_install._runs(os.getuid(), binary.with_name("holmx"))
             assert not per_user_install._runs(os.getuid() + 1, binary.with_name("holmx"))
         finally:
-            proc.kill()
-            proc.wait()
+            self._end(proc)
+
+    def test_not_their_holm_update(self, tmp_path):
+        # It started this setup, and runs until setup ends.
+        binary = tmp_path / "bin" / "holm"
+        binary.parent.mkdir()
+        shutil.copy(shutil.which("bash"), binary)
+        (binary.parent / "update").write_text("sleep 30\n")
+        proc = subprocess.Popen([str(binary), "update"], cwd=binary.parent,
+                                start_new_session=True)
+        try:
+            assert not per_user_install._runs(os.getuid(), binary)
+        finally:
+            self._end(proc)

@@ -155,8 +155,8 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
 def _wait_until_ended(uid: int, binary: Path) -> None:
     """A stop can return while the daemon is still ending (launchd drops the
     job first), still holding the port and writing their folder: it is moved
-    once no process of theirs runs the old binary, the frozen build's child
-    included. Longer than launchd gives a job to exit (20s) before it kills it."""
+    once no process of theirs runs the old binary's daemon, the frozen
+    build's child included. Longer than launchd gives a job to exit (20s) before it kills it."""
     for _ in range(300):
         if not _runs(uid, binary):
             return
@@ -165,9 +165,10 @@ def _wait_until_ended(uid: int, binary: Path) -> None:
 
 
 def _runs(uid: int, binary: Path) -> bool:
-    """Whether a process of this account runs this file."""
+    """Whether a process of this account runs this file as the daemon (`serve`,
+    as its service did): not their `holm update` that started this setup."""
     exact = "".join("\\" + c if c in ".[]()*+?{}|^$\\" else c for c in str(binary))
-    return subprocess.run(["pgrep", "-U", str(uid), "-f", f"^{exact}( |$)"],
+    return subprocess.run(["pgrep", "-U", str(uid), "-f", f"^{exact} serve( |$)"],
                           capture_output=True, env=child_env()).returncode == 0
 
 
