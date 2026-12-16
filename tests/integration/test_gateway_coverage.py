@@ -1,4 +1,5 @@
 """Coverage for gateway branches: auth cache, reconcile edges, supervisor, serve."""
+import errno
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
@@ -310,7 +311,7 @@ def _mock_bind_socket(errno):
 async def test_serve_port_in_use_exits(config_manager, monkeypatch):
     gateway = make_gateway(config_manager)
     monkeypatch.setattr(gateway, "reconcile_servers", AsyncMock())
-    monkeypatch.setattr("socket.socket", lambda *a, **k: _mock_bind_socket(98))
+    monkeypatch.setattr("socket.socket", lambda *a, **k: _mock_bind_socket(errno.EADDRINUSE))
     with pytest.raises(SystemExit):
         await gateway.serve("127.0.0.1", 4767)
 
