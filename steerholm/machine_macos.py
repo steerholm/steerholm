@@ -9,14 +9,14 @@ sockets), the daemon as the account.
 import plistlib
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from typing import Optional
 
 from .admin import GROUP
 from .childenv import child_env
 from .config import system_logs, system_runtime, system_store
-from .machine import ENVIRONMENT, absent as _absent, binary, run as _run, write_environment
+from .machine import ENVIRONMENT, absent as _absent, binary, run as _run, wait_until_ended
+from .machine import write_environment
 from .machine import write_if_changed as _write_if_changed
 
 ACCOUNT = "_steerholm"
@@ -103,15 +103,12 @@ def stop() -> None:
         # wait below decides, and what it said is shown only if it did not.
         said = subprocess.run(["launchctl", "bootout", f"system/{label}"],
                               capture_output=True, text=True, env=child_env())
-        # Longer than launchd gives a job to exit (20s) before it kills it.
-        for _ in range(300):
-            if not _loaded(label):
-                break
-            time.sleep(0.1)
-        else:
-            detail = (said.stderr or said.stdout).strip()
-            raise RuntimeError("launchctl bootout: the Steerholm services did not stop."
-                               + (f" ({detail})" if detail else ""))
+        detail = (said.stderr or said.stdout).strip()
+        # Its processes, not the job: launchd drops the job before they end.
+        uid, command = (_uid(ACCOUNT), "serve") if label == DAEMON else (0, "spawner")
+        wait_until_ended(uid, binary(), command,
+                         "launchctl bootout: the Steerholm services did not stop."
+                         + (f" ({detail})" if detail else ""))
 
 
 def start() -> None:
@@ -130,7 +127,16 @@ def state() -> str:
         return "stopped"
     if "\tstate = running" in shown.stdout:
         return "running"
-    return "restarting" if "\tstate = spawn scheduled" in shown.stdout else "stopped"
+    if "\tstate = spawn scheduled" not in shown.stdout:
+        return "stopped"
+    # Scheduled after a run that ended, or (never exited) its first start.
+    ended = "\tlast exit code = (never exited)" not in shown.stdout
+    return "restarting" if ended else "running"
+
+
+def _uid(account: str) -> int:
+    import pwd
+    return pwd.getpwnam(account).pw_uid
 
 
 def _loaded(label: str) -> bool:

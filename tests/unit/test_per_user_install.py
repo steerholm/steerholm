@@ -277,8 +277,8 @@ class TestSetup:
 @pytest.mark.skipif(not (sys.platform.startswith("linux") or sys.platform == "darwin"),
                     reason="pgrep")
 class TestRuns:
-    """`_runs` finds the account's daemon by the file it runs, matched whole,
-    characters a pattern would read included."""
+    """`machine.runs` finds an account's service by the file it runs and its
+    command, matched whole, characters a pattern would read included."""
 
     @staticmethod
     def _daemon(path):
@@ -299,18 +299,18 @@ class TestRuns:
         binary = tmp_path / "a dir.(x)" / "holm"
         proc = self._daemon(binary)
         try:
-            assert per_user_install._runs(os.getuid(), binary)
+            assert machine.runs(os.getuid(), str(binary), "serve")
         finally:
             self._end(proc)
-        assert not per_user_install._runs(os.getuid(), binary)
+        assert not machine.runs(os.getuid(), str(binary), "serve")
 
     def test_not_another_file_or_account(self, tmp_path):
         binary = tmp_path / "bin" / "holm"
         proc = self._daemon(binary.with_name("holmx"))
         try:
-            assert not per_user_install._runs(os.getuid(), binary)
-            assert per_user_install._runs(os.getuid(), binary.with_name("holmx"))
-            assert not per_user_install._runs(os.getuid() + 1, binary.with_name("holmx"))
+            assert not machine.runs(os.getuid(), str(binary), "serve")
+            assert machine.runs(os.getuid(), str(binary.with_name("holmx")), "serve")
+            assert not machine.runs(os.getuid() + 1, str(binary.with_name("holmx")), "serve")
         finally:
             self._end(proc)
 
@@ -323,6 +323,13 @@ class TestRuns:
         proc = subprocess.Popen([str(binary), "update"], cwd=binary.parent,
                                 start_new_session=True)
         try:
-            assert not per_user_install._runs(os.getuid(), binary)
+            assert not machine.runs(os.getuid(), str(binary), "serve")
+            assert machine.runs(os.getuid(), str(binary), "update")
         finally:
             self._end(proc)
+
+    def test_pgrep_failing_is_said(self, monkeypatch):
+        monkeypatch.setattr(machine.subprocess, "run",
+                            lambda *a, **k: subprocess.CompletedProcess(a, 2, "", "bad\n"))
+        with pytest.raises(RuntimeError, match="pgrep failed: bad"):
+            machine.runs(0, "/usr/local/steerholm/holm", "serve")

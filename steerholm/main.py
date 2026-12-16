@@ -600,9 +600,9 @@ def setup_command():
 
 def _report_daemon() -> None:
     """The daemon's status once its service is started: running, or why not.
-    Waited for as long as its service runs it: it may wait for the spawner, or
-    for its port (connections still closing on it); a service that ended is
-    said at once. The limit is only for a daemon stuck."""
+    Waited for as long as its service runs it (it may wait for its port, on
+    connections still closing); one that ended is said at once. The limit is
+    only for a daemon stuck. Linux and macOS: setup has no service elsewhere."""
     import time
     from .machine import services
     for _ in range(240):
@@ -615,7 +615,7 @@ def _report_daemon() -> None:
                               f"{escape(str(e))}")
             raise typer.Exit(code=1)
         except admin.DaemonNotRunning:
-            if sys.platform != "win32" and _service_state() in ("restarting", "failed"):
+            if _service_state() in ("restarting", "failed"):
                 break
             time.sleep(0.5)
     err_console.print(f"[bold red]The daemon did not start.[/bold red] "

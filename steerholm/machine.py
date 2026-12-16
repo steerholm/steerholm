@@ -16,6 +16,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
@@ -154,3 +155,29 @@ def _record_version(store: Path) -> None:
     info = store.stat()
     write_atomic(path, __version__ + "\n",
                  owner=(info.st_uid, info.st_gid) if os.name != "nt" else None)
+
+
+def runs(uid: int, binary: str, command: str) -> bool:
+    """Whether a process of this account runs `<binary> <command>`, as a
+    service started it: a frozen build's child included, which has its
+    parent's arguments."""
+    exact = "".join("\\" + c if c in ".[]()*+?{}|^$\\" else c for c in binary)
+    try:
+        result = subprocess.run(["pgrep", "-U", str(uid), "-f", f"^{exact} {command}( |$)"],
+                                capture_output=True, text=True, env=child_env())
+    except OSError as e:
+        raise RuntimeError(f"pgrep failed: {e}") from None
+    if result.returncode > 1:                   # 1: none found
+        raise RuntimeError(f"pgrep failed: {result.stderr.strip()}")
+    return result.returncode == 0
+
+
+def wait_until_ended(uid: int, binary: str, command: str, failure: str) -> None:
+    """A service manager can say a service stopped while its processes still
+    end (launchd drops the job first): until then they hold its port and
+    files. Longer than launchd gives a job to exit (20s) before it kills it."""
+    for _ in range(300):
+        if not runs(uid, binary, command):
+            return
+        time.sleep(0.1)
+    raise RuntimeError(failure)

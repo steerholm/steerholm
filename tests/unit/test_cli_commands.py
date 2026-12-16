@@ -533,11 +533,14 @@ def launchd(monkeypatch):
     monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)    # as `sudo holm …` runs
     from steerholm import machine_macos
     monkeypatch.setattr(machine_macos, "installed", lambda: True)
+    monkeypatch.setattr(machine_macos, "_uid", lambda account: 299)
     loaded, commands = set(), []
 
     def run(command, **kwargs):
         commands.append(command)
         bare = command
+        if bare[0] == "pgrep":                  # its processes end with the job
+            return MagicMock(returncode=1, stdout="", stderr="")
         if bare[1] == "print":
             up = bare[2][7:] in loaded
             return MagicMock(returncode=0 if up else 113, stdout="\tstate = running\n" if up else "")
@@ -648,8 +651,9 @@ def test_stop_darwin(launchd):
 
 @pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
 def test_stop_darwin_that_does_not_stop_says_so(launchd, monkeypatch):
-    from steerholm import machine_macos
-    monkeypatch.setattr(machine_macos, "_loaded", lambda label: True)   # bootout does nothing
+    from steerholm import machine
+    launchd[0].update({"dev.steerholm.daemon"})
+    monkeypatch.setattr(machine, "runs", lambda uid, binary, command: True)   # never ends
     result = runner.invoke(app, ["stop"])
     assert result.exit_code == 1 and "did not stop" in result.output
 

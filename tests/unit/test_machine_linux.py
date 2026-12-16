@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from steerholm import machine_linux
+from steerholm import machine, machine_linux
 from steerholm.migrations import per_user_install
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="Linux's system install")
@@ -115,7 +115,7 @@ class TestThePerUserDaemonRetires:
         old.write_bytes(b"\x7fELF the per-user binary")
         run = MagicMock(return_value=MagicMock(returncode=0))
         monkeypatch.setattr(per_user_install.subprocess, "run", run)
-        monkeypatch.setattr(per_user_install, "_runs", lambda uid, binary: False)
+        monkeypatch.setattr(machine, "runs", lambda uid, binary, command: False)
         return tmp_path, unit, old, run
 
     def test_its_service_and_binary_go(self, home):

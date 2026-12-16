@@ -36,7 +36,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
@@ -153,23 +152,10 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
 
 
 def _wait_until_ended(uid: int, binary: Path) -> None:
-    """A stop can return while the daemon is still ending (launchd drops the
-    job first), still holding the port and writing their folder: it is moved
-    once no process of theirs runs the old binary's daemon, the frozen
-    build's child included. Longer than launchd gives a job to exit (20s) before it kills it."""
-    for _ in range(300):
-        if not _runs(uid, binary):
-            return
-        time.sleep(0.1)
-    raise RuntimeError("Your per-user Steerholm daemon did not stop.")
-
-
-def _runs(uid: int, binary: Path) -> bool:
-    """Whether a process of this account runs this file as the daemon (`serve`,
-    as its service did): not their `holm update` that started this setup."""
-    exact = "".join("\\" + c if c in ".[]()*+?{}|^$\\" else c for c in str(binary))
-    return subprocess.run(["pgrep", "-U", str(uid), "-f", f"^{exact} serve( |$)"],
-                          capture_output=True, env=child_env()).returncode == 0
+    """Their daemon gone before their folder is moved: not their `holm
+    update` that ran this setup, which runs the same file."""
+    from ..machine import wait_until_ended
+    wait_until_ended(uid, str(binary), "serve", "Your per-user Steerholm daemon did not stop.")
 
 
 # ELF; Mach-O 64-bit, and universal.

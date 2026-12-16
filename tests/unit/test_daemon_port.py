@@ -89,7 +89,7 @@ class TestTimeWait:
         run = MagicMock(return_value=MagicMock(stdout="15000\n"))
         monkeypatch.setattr("subprocess.run", run)
         assert gateway._time_wait() == 30
-        assert run.call_args.args[0] == ["sysctl", "-n", "net.inet.tcp.msl"]
+        assert run.call_args.args[0] == ["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"]
 
     def test_unreadable_is_linuxs(self, monkeypatch):
         monkeypatch.setattr(gateway.sys, "platform", "darwin")

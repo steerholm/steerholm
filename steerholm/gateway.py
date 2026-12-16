@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import hashlib
 import logging
 import os
@@ -195,15 +196,17 @@ def _refuse_if_port_taken(host: str, port: int) -> None:
     """Exit if something already holds host:port: a listener. Connections
     still closing on it (TIME_WAIT, from a daemon that has ended) hold it only
     until the system releases them, which is waited for."""
-    deadline = time.monotonic() + _time_wait()
+    deadline = None
     said = False
     while True:
         try:
             _bind(host, port)
             return
         except OSError as e:
-            if e.errno not in (98, 48, 10048):
+            if e.errno not in (errno.EADDRINUSE, 10048):    # 10048: Windows' own
                 raise
+        if deadline is None:
+            deadline = time.monotonic() + _time_wait()
         if _listened_on(host, port) or time.monotonic() > deadline:
             logger.error(f"Port {port} is already in use. Is another Steerholm instance running?")
             logger.error("Check with: holm status")
@@ -243,15 +246,16 @@ def _listened_on(host: str, port: int) -> bool:
 
 def _time_wait() -> float:
     """How long the system keeps a closed connection's port: twice the maximum
-    segment lifetime (macOS: net.inet.tcp.msl, in ms), 60s on Linux."""
+    segment lifetime (macOS: net.inet.tcp.msl, in ms). Elsewhere, and when it
+    cannot be read: Linux's, 60s."""
     if sys.platform == "darwin":
         import subprocess
         from .childenv import child_env
         try:
-            return 2 * int(subprocess.run(["sysctl", "-n", "net.inet.tcp.msl"],
+            return 2 * int(subprocess.run(["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"],
                                           capture_output=True, text=True,
                                           env=child_env()).stdout) / 1000
-        except ValueError:
+        except (ValueError, OSError):
             pass
     return 60.0
 
