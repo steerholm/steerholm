@@ -20,6 +20,7 @@ def system(tmp_path, monkeypatch):
     account and group exist once their add command has run."""
     monkeypatch.setattr(machine_linux, "UNIT_DIR", tmp_path / "units")
     monkeypatch.setattr(machine_linux, "ENVIRONMENT", tmp_path / "etc" / "environment")
+    monkeypatch.setattr(machine_linux, "_OLD_TMPFILES", tmp_path / "tmpfiles.d" / "steerholm.conf")
     monkeypatch.setattr(machine_linux, "system_store", lambda: tmp_path / "store")
     monkeypatch.setattr(machine_linux, "system_runtime", lambda: tmp_path / "run")
     monkeypatch.setattr(machine_linux, "binary", lambda: "/usr/local/bin/holm")
@@ -78,6 +79,15 @@ def test_a_new_binary_place_rewrites_the_units(system, monkeypatch):
     machine_linux.apply(None)
     assert ["systemctl", "daemon-reload"] in commands
     assert "ExecStart=/opt/holm serve" in (root / "units" / "steerholm.service").read_text()
+
+
+def test_the_old_tmpfiles_rule_goes(system):
+    root, _ = system
+    rule = root / "tmpfiles.d" / "steerholm.conf"
+    rule.parent.mkdir()
+    rule.write_text("d /run/steerholm 0750 steerholm steerholm\n")
+    machine_linux.apply(None)
+    assert not rule.exists()
 
 
 def test_no_person_is_added_to_nothing(system):

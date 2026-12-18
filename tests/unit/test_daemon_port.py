@@ -36,9 +36,21 @@ def test_closing_connections_are_waited_out(monkeypatch, no_sleep, caplog):
     tries = iter([_in_use, _in_use, lambda *_: None])
     monkeypatch.setattr(gateway, "_bind", lambda host, port: next(tries)(host, port))
     monkeypatch.setattr(gateway, "_listened_on", lambda host, port: False)
+    monkeypatch.setattr(gateway, "_time_wait", lambda: 65)
     gateway._refuse_if_port_taken("127.0.0.1", 4767)
     assert caplog.text.count("still closing") == 1
     assert "already in use" not in caplog.text
+
+
+def test_where_the_bind_goes_through_closing_connections_it_is_refused_at_once(
+        monkeypatch, no_sleep, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(gateway.sys, "platform", "linux")
+    monkeypatch.setattr(gateway, "_bind", _in_use)
+    monkeypatch.setattr(gateway, "_listened_on", lambda host, port: False)
+    with pytest.raises(SystemExit):
+        gateway._refuse_if_port_taken("127.0.0.1", 4767)
+    assert "still closing" not in caplog.text and "already in use" in caplog.text
 
 
 def test_held_past_the_systems_own_limit_is_refused(monkeypatch, no_sleep):
@@ -96,11 +108,11 @@ class TestTimeWait:
         monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(stdout="15000\n")))
         assert gateway._time_wait() == 65
 
-    def test_unreadable_is_linuxs(self, monkeypatch):
+    def test_unreadable_is_the_default(self, monkeypatch):
         monkeypatch.setattr(gateway.sys, "platform", "darwin")
         monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(stdout="")))
         assert gateway._time_wait() == 65
 
     def test_linux(self, monkeypatch):
         monkeypatch.setattr(gateway.sys, "platform", "linux")
-        assert gateway._time_wait() == 65
+        assert gateway._time_wait() == 0

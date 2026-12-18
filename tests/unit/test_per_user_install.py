@@ -108,6 +108,34 @@ def test_the_moved_files_are_the_store_owners_alone(tmp_path, store, person):
             assert stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode) == 0o600, name
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the store's access list is inherited")
+def test_a_folder_is_given_away_only_once_what_is_in_it_is(tmp_path, store, person, monkeypatch):
+    # Until then it is root's: no name in it can be swapped for a link.
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    person(source)
+    given = []                                  # ("file", its folder's inode) | ("folder", inode)
+    chown, fchown = os.chown, os.fchown
+
+    def by_name(path, uid, gid, *, dir_fd=None, follow_symlinks=True):
+        assert dir_fd is not None and not follow_symlinks, f"{path} given away by its path"
+        given.append(("file", os.fstat(dir_fd).st_ino))
+        chown(path, uid, gid, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    def by_descriptor(fd, uid, gid):
+        given.append(("folder", os.fstat(fd).st_ino))
+        fchown(fd, uid, gid)
+
+    monkeypatch.setattr(os, "chown", by_name)
+    monkeypatch.setattr(os, "fchown", by_descriptor)
+    per_user_install.run(store)
+    folders = [inode for kind, inode in given if kind == "folder"]
+    assert len(folders) == len(set(folders)) > 1                    # each once; policies too
+    for i, (kind, inode) in enumerate(given):
+        if kind == "file":
+            assert ("folder", inode) in given[i + 1:], "a folder was given away before its files"
+    assert given[-1][0] == "folder"                                 # the staging folder, last
+
+
 def test_the_audit_log_moves_and_the_per_user_files_do_not(tmp_path, store, person):
     source, _ = _per_user(tmp_path, VERSIONS[-1])
     (source / "events-000001.jsonl").write_text('{"decision": "allowed"}\n')

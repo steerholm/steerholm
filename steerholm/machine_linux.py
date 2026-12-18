@@ -19,7 +19,10 @@ ACCOUNT = "steerholm"
 DAEMON_UNIT = "steerholm.service"
 SPAWNER_UNIT = "steerholm-spawner.service"
 UNIT_DIR = Path("/etc/systemd/system")
-LOG_HINT = "journalctl -u steerholm"
+# An unreleased build made the runtime folder the account's at every boot; the
+# spawner makes it, root's.
+_OLD_TMPFILES = Path("/etc/tmpfiles.d/steerholm.conf")
+LOG_HINT = f"sudo journalctl -u {DAEMON_UNIT} -u {SPAWNER_UNIT}"
 
 
 def _units(holm: str) -> dict:
@@ -73,6 +76,7 @@ def apply(person: Optional[str]) -> bool:
     shutil.chown(store, ACCOUNT, ACCOUNT)
     store.chmod(0o700)
     write_environment(ENVIRONMENT)
+    _OLD_TMPFILES.unlink(missing_ok=True)
     changed = [_write_if_changed(UNIT_DIR / name, text, 0o644)
                for name, text in _units(binary()).items()]
     if any(changed):

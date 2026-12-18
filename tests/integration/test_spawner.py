@@ -164,17 +164,17 @@ async def test_a_spawner_stopped_by_its_service_manager_ends_its_servers(tmp_pat
               f"anyio.run(spawner.run_spawner, {path!r}, os.getuid())")
     process = subprocess.Popen([sys.executable, "-c", script])
     try:
-        for _ in range(250):
-            if os.path.exists(path):
-                break
-            await anyio.sleep(0.02)
+        # A new Python importing steerholm: slow on a loaded machine.
+        with anyio.move_on_after(30):
+            while not os.path.exists(path):
+                await anyio.sleep(0.02)
+        assert os.path.exists(path), "the spawner did not start"
         pid_file = tmp_path / "server.pid"
         server = ["sh", "-c", f'echo $$ > {pid_file}; exec sleep 60']
         async with spawner.launch(path, os.getuid(), server, {}):
-            for _ in range(100):
-                if pid_file.exists() and pid_file.read_text().strip():
-                    break
-                await anyio.sleep(0.05)
+            with anyio.move_on_after(30):
+                while not (pid_file.exists() and pid_file.read_text().strip()):
+                    await anyio.sleep(0.05)
             pid = int(pid_file.read_text())
             process.send_signal(signal.SIGTERM)
             # Its socket goes first, while the server still has its grace:

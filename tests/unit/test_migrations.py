@@ -275,8 +275,8 @@ def test_a_command_refuses_against_unmigrated_state(config_manager):
 
 @pytest.mark.parametrize("platform, where", [
     ("win32", "daemon.log"),
-    ("linux", "journalctl --user -u steerholm"),
-    ("darwin", "daemon.log"),
+    ("linux", "sudo journalctl -u steerholm.service -u steerholm-spawner.service"),
+    ("darwin", "daemon/daemon.log"),
 ])
 def test_the_refusal_says_where_the_daemon_log_is(config_manager, monkeypatch, platform, where):
     _v0_state(_cfg.CONFIG_DIR)

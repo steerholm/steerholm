@@ -216,9 +216,9 @@ class ConfigError(UnusableStateError):
 
 def daemon_log_hint() -> str:
     """Where to read the daemon's own account of why it stopped."""
-    if sys.platform.startswith("linux"):
-        return "journalctl --user -u steerholm"
-    return str(CONFIG_DIR / "daemon.log")
+    from .machine import services
+    system = services()
+    return system.LOG_HINT if system else str(CONFIG_DIR / "daemon.log")
 
 
 def _describe_load_failure(e: Exception) -> str:

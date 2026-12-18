@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 from ..childenv import child_env
-from ..files import fsync_dir, restrict, write_atomic
+from ..files import fsync_dir, write_atomic
 
 # The state, and the audit log (events-*.jsonl). Not the daemon's log or the
 # update check's cache: those are the per-user daemon's and CLI's own.
@@ -228,16 +228,20 @@ def _tally(source: Path) -> Moved:
 
 def _give_to_store_owner(staged: Path, store: Path) -> None:
     """The service account's, and no one else's, as the daemon keeps them. On
-    Windows the store's access list is inherited."""
+    Windows the store's access list is inherited.
+
+    Deepest first, each folder given away only once what is in it is: until
+    then it is root's, so no name in it can be swapped for a link that root
+    would follow. Folders by their open descriptor, not their name."""
     if os.name == "nt":
         return
     info = store.stat()
-    for folder, _, files in os.walk(staged):
-        os.chown(folder, info.st_uid, info.st_gid)
-        restrict(Path(folder), 0o700)
+    for _, _, files, folder in os.fwalk(staged, topdown=False):
         for name in files:
-            os.chown(os.path.join(folder, name), info.st_uid, info.st_gid)
-            restrict(Path(folder, name), 0o600)
+            os.chown(name, info.st_uid, info.st_gid, dir_fd=folder, follow_symlinks=False)
+            os.chmod(name, 0o600, dir_fd=folder)
+        os.fchown(folder, info.st_uid, info.st_gid)
+        os.fchmod(folder, 0o700)
 
 
 def _free_name(path: Path) -> Path:

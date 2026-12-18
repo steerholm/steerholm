@@ -57,7 +57,12 @@ spawned_as_person() {
 if [ "$OSNAME" = Linux ]; then
   PER_USER_SERVICE="$HOME/.config/systemd/user/steerholm.service"
   ACCOUNT=steerholm
-  per_user_daemon_loaded() { systemctl --user is-active --quiet steerholm; }
+  # By its load state: a manager it cannot reach fails, not reads as gone.
+  per_user_daemon_loaded() {
+    local state
+    state=$(systemctl --user show -p LoadState --value steerholm) || exit 1
+    [ "$state" != not-found ]
+  }
   port_holders() { sudo ss -ltnpH 'sport = :4767' | grep -o 'pid=[0-9]*' | cut -d= -f2; }
   as_member() { sg steerholm -c "$*"; }
   # Each on its own: with several units, is-active succeeds if any one is.

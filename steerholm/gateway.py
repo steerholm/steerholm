@@ -194,8 +194,8 @@ async def _serve_unusable_state(reason: str) -> None:
 
 def _refuse_if_port_taken(host: str, port: int) -> None:
     """Exit if something already holds host:port: a listener. Connections
-    still closing on it (TIME_WAIT, from a daemon that has ended) hold it only
-    until the system releases them, which is waited for."""
+    still closing on it (TIME_WAIT, from a daemon that has ended) hold it on
+    macOS only until the system releases them, which is waited for."""
     deadline = None
     said = False
     while True:
@@ -207,7 +207,7 @@ def _refuse_if_port_taken(host: str, port: int) -> None:
                 raise
         if deadline is None:
             deadline = time.monotonic() + _time_wait()
-        if _listened_on(host, port) or time.monotonic() > deadline:
+        if _listened_on(host, port) or time.monotonic() >= deadline:
             logger.error(f"Port {port} is already in use. Is another Steerholm instance running?")
             logger.error("Check with: holm status")
             logger.error("Or use a different port: holm serve --port <port>")
@@ -245,20 +245,22 @@ def _listened_on(host: str, port: int) -> bool:
 
 
 def _time_wait() -> float:
-    """How long closed connections may hold the port: past twice the maximum
-    segment lifetime (macOS: net.inet.tcp.msl, in ms), and past the 60s a
-    connection the peer has not closed yet (FIN_WAIT_2) is kept, with a
-    margin for the timers that expire them."""
+    """How long closed connections may hold the port. Only on macOS, where
+    binding over them takes SO_REUSEPORT: past twice the maximum segment
+    lifetime (net.inet.tcp.msl, in ms), and past the 60s a connection the peer
+    has not closed yet (FIN_WAIT_2) is kept, with a margin for the timers that
+    expire them. Elsewhere the bind goes through them: none."""
+    if sys.platform != "darwin":
+        return 0.0
+    import subprocess
+    from .childenv import child_env
     twice_msl = 0.0
-    if sys.platform == "darwin":
-        import subprocess
-        from .childenv import child_env
-        try:
-            twice_msl = 2 * int(subprocess.run(["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"],
-                                               capture_output=True, text=True,
-                                               env=child_env()).stdout) / 1000
-        except (ValueError, OSError):
-            pass
+    try:
+        twice_msl = 2 * int(subprocess.run(["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"],
+                                           capture_output=True, text=True,
+                                           env=child_env()).stdout) / 1000
+    except (ValueError, OSError):
+        pass
     return max(twice_msl, 60.0) + 5
 
 

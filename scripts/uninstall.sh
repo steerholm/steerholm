@@ -41,6 +41,7 @@ case "$OS" in
     Linux)
         systemctl disable --now steerholm.service steerholm-spawner.service 2>/dev/null || true
         rm -f /etc/systemd/system/steerholm.service /etc/systemd/system/steerholm-spawner.service
+        rm -f /etc/tmpfiles.d/steerholm.conf
         systemctl daemon-reload
         rm -rf /run/steerholm
         ;;

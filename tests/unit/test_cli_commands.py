@@ -489,9 +489,42 @@ def test_the_system_services_linux(monkeypatch, root, command, units):
     monkeypatch.setattr(os, "geteuid", lambda: 0 if root else 1000)
     run = MagicMock(return_value=MagicMock(returncode=0))
     monkeypatch.setattr("subprocess.run", run)
+    monkeypatch.setattr(m.admin, "request", lambda op: None)                    # it answers
     result = runner.invoke(app, [command])
-    assert result.exit_code == 0 and command + ("ped" if command == "stop" else "ed") in result.output.lower()
+    said = "daemon stopped" if command == "stop" else "steerholm is running"
+    assert result.exit_code == 0 and said in result.output.lower()
     assert run.call_args.args[0] == ([] if root else ["sudo"]) + ["systemctl", command, *units]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="geteuid")
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+def test_start_says_a_daemon_that_did_not_come_up(monkeypatch, platform):
+    # The service manager started it; the daemon ended at once (its port held,
+    # a bad environment file): not "started".
+    monkeypatch.setattr("sys.platform", platform)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    from steerholm import machine_macos
+    monkeypatch.setattr(machine_macos, "installed", lambda: True)
+    monkeypatch.setattr(machine_macos, "start", lambda: None)
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
+    monkeypatch.setattr(m, "_service_state", lambda: "restarting")
+    result = runner.invoke(app, ["start"])
+    assert result.exit_code == 1 and "did not start" in result.output
+    assert "running" not in result.output.lower()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="geteuid")
+def test_start_by_someone_the_daemon_keeps_out_says_it_runs(monkeypatch):
+    # Started with sudo by an administrator outside the group: it answers.
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
+
+    def refused(op):
+        raise m.admin.NotAllowed(m.admin.NOT_ALLOWED)
+    monkeypatch.setattr(m.admin, "request", refused)
+    result = runner.invoke(app, ["start"])
+    assert result.exit_code == 0 and "Steerholm is running" in result.output
 
 
 @pytest.mark.skipif(os.name == "nt", reason="geteuid")
@@ -555,9 +588,10 @@ def launchd(monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the system install's services on macOS")
-def test_start_darwin(launchd):
+def test_start_darwin(launchd, monkeypatch):
     loaded, commands = launchd
-    assert "started" in runner.invoke(app, ["start"]).output.lower()
+    monkeypatch.setattr(m.admin, "request", lambda op: None)                    # it answers
+    assert "steerholm is running" in runner.invoke(app, ["start"]).output.lower()
     boots = [c for c in commands if "bootstrap" in c]
     assert [Path(c[-1]).stem for c in boots] == ["dev.steerholm.spawner", "dev.steerholm.daemon"]
     commands.clear()

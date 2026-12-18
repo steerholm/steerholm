@@ -602,7 +602,7 @@ def _report_daemon() -> None:
     """The daemon's status once its service is started: running, or why not.
     Waited for as long as its service runs it (it may wait for its port, on
     connections still closing); one that ended is said at once. The limit is
-    only for a daemon stuck. Linux and macOS: setup has no service elsewhere."""
+    only for a daemon stuck. Linux and macOS: `holm setup` and `holm start`."""
     import time
     from .machine import services
     for _ in range(240):
@@ -611,6 +611,11 @@ def _report_daemon() -> None:
             console.print("[bold green]Steerholm is running.[/bold green]")
             return
         except admin.AdminError as e:
+            # It answers, and keeps this caller out (the OS, or the daemon's
+            # own check): about them, which their next command says.
+            if isinstance(e, admin.NotAllowed) or str(e) == admin.NOT_ALLOWED:
+                console.print("[bold green]Steerholm is running.[/bold green]")
+                return
             err_console.print(f"[bold red]The daemon is running but cannot serve:[/bold red] "
                               f"{escape(str(e))}")
             raise typer.Exit(code=1)
@@ -723,11 +728,16 @@ def start():
     import subprocess
     import sys
 
-    if sys.platform == "linux":
-        _systemctl("start", "steerholm")
-    elif sys.platform == "darwin":
-        _launchd("start")
-    elif sys.platform == "win32":
+    if sys.platform in ("linux", "darwin"):
+        # The service manager returns once the service is started: whether the
+        # daemon came up is the daemon's to say.
+        if sys.platform == "linux":
+            _systemctl("start", "steerholm")
+        else:
+            _launchd("start")
+        _report_daemon()
+        return
+    if sys.platform == "win32":
         import time
         from .config import DEFAULT_HOST, DEFAULT_PORT
         result = subprocess.run(
