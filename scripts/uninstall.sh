@@ -45,11 +45,12 @@ case "$OS" in
         rm -rf /run/steerholm
         ;;
     Darwin)
-        for label in dev.steerholm.daemon dev.steerholm.spawner; do
+        for job in "dev.steerholm.daemon serve" "dev.steerholm.spawner spawner"; do
+            read -r label command <<<"$job"
             launchctl bootout "system/$label" 2>/dev/null || true
-            # bootout can return while the job is still ending.
+            # launchd drops the job before its process has ended: wait for it.
             for _ in $(seq 300); do
-                launchctl print "system/$label" >/dev/null 2>&1 || break
+                pgrep -f "^${BIN} ${command}( |\$)" >/dev/null || break
                 sleep 0.1
             done
             rm -f "/Library/LaunchDaemons/$label.plist"

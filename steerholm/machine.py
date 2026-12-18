@@ -160,7 +160,8 @@ def _record_version(store: Path) -> None:
 def runs(uid: int, binary: str, command: str) -> bool:
     """Whether a process of this account runs `<binary> <command>`, as a
     service started it: a frozen build's child included, which has its
-    parent's arguments."""
+    parent's arguments. The system install runs the frozen build; a holm run
+    through an interpreter shows as `python … holm` and is not found."""
     exact = "".join("\\" + c if c in ".[]()*+?{}|^$\\" else c for c in binary)
     try:
         result = subprocess.run(["pgrep", "-U", str(uid), "-f", f"^{exact} {command}( |$)"],

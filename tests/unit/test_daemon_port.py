@@ -86,16 +86,21 @@ class TestListenedOn:
 class TestTimeWait:
     def test_macos_says_it(self, monkeypatch):
         monkeypatch.setattr(gateway.sys, "platform", "darwin")
-        run = MagicMock(return_value=MagicMock(stdout="15000\n"))
+        run = MagicMock(return_value=MagicMock(stdout="45000\n"))
         monkeypatch.setattr("subprocess.run", run)
-        assert gateway._time_wait() == 30
+        assert gateway._time_wait() == 95
         assert run.call_args.args[0] == ["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"]
+
+    def test_macos_outlasts_a_connection_the_peer_keeps(self, monkeypatch):
+        monkeypatch.setattr(gateway.sys, "platform", "darwin")
+        monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(stdout="15000\n")))
+        assert gateway._time_wait() == 65
 
     def test_unreadable_is_linuxs(self, monkeypatch):
         monkeypatch.setattr(gateway.sys, "platform", "darwin")
         monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(stdout="")))
-        assert gateway._time_wait() == 60
+        assert gateway._time_wait() == 65
 
     def test_linux(self, monkeypatch):
         monkeypatch.setattr(gateway.sys, "platform", "linux")
-        assert gateway._time_wait() == 60
+        assert gateway._time_wait() == 65

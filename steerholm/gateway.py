@@ -245,19 +245,21 @@ def _listened_on(host: str, port: int) -> bool:
 
 
 def _time_wait() -> float:
-    """How long the system keeps a closed connection's port: twice the maximum
-    segment lifetime (macOS: net.inet.tcp.msl, in ms). Elsewhere, and when it
-    cannot be read: Linux's, 60s."""
+    """How long closed connections may hold the port: past twice the maximum
+    segment lifetime (macOS: net.inet.tcp.msl, in ms), and past the 60s a
+    connection the peer has not closed yet (FIN_WAIT_2) is kept, with a
+    margin for the timers that expire them."""
+    twice_msl = 0.0
     if sys.platform == "darwin":
         import subprocess
         from .childenv import child_env
         try:
-            return 2 * int(subprocess.run(["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"],
-                                          capture_output=True, text=True,
-                                          env=child_env()).stdout) / 1000
+            twice_msl = 2 * int(subprocess.run(["/usr/sbin/sysctl", "-n", "net.inet.tcp.msl"],
+                                               capture_output=True, text=True,
+                                               env=child_env()).stdout) / 1000
         except (ValueError, OSError):
             pass
-    return 60.0
+    return max(twice_msl, 60.0) + 5
 
 
 class SteerholmGateway:
