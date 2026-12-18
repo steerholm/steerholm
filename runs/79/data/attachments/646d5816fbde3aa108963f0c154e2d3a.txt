@@ -1,0 +1,1 @@
+INFO     steerholm.spawner:spawner.py:150 Spawner listening on /tmp/sp1j9mqgx7/s for uid 1001

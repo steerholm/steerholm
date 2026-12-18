@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:1048 Listening on http://127.0.0.1:0/mcp
+INFO     steerholm.spawner:spawner.py:150 Spawner listening on /tmp/holmgvi7wv43/spawner.sock for uid 501

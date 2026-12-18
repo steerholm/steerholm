@@ -1,0 +1,4 @@
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 1.
+WARNING  steerholm.migrations:m0002_key_hash_in_config.py:77 No key hash for 'coder', 'reviewer'. Reissue their keys with `holm rotate agent <name>` — until then those agents cannot authenticate.
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 2.
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 3.

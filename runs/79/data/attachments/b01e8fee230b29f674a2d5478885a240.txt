@@ -1,0 +1,1 @@
+ERROR    steerholm:gateway.py:573 Failed to stop server 'ghost': stuck

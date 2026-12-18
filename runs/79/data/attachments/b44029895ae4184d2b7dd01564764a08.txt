@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:491 Routing tool 't' to server 'srv'
+ERROR    steerholm:gateway.py:501 Error calling tool 't' on 'srv': kaboom
