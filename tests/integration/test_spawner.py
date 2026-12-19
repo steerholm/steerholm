@@ -213,16 +213,20 @@ async def test_only_the_daemons_account_is_served(spawner_socket, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_socket_is_the_daemons_alone_and_goes_with_the_spawner(spawner_socket):
-    # 0600 once it is made (by name: its folder is root's); and removed when
-    # it stops, so what waits for the spawner waits for the next one.
+async def test_the_socket_is_the_daemons_alone_and_goes_with_the_spawner(spawner_socket, monkeypatch):
+    # 0600 and the daemon's from the moment its name is there, listening: the
+    # name is what the daemon waits for. Removed when it stops, so what waits
+    # for the spawner waits for the next one.
+    given = []
+    chown = os.chown
+    monkeypatch.setattr(spawner.os, "chown", lambda path, uid, gid: (
+        given.append(os.path.exists(spawner_socket)), chown(path, uid, gid)))
     async with anyio.create_task_group() as tg:
         await _serving(spawner_socket, os.getuid(), tg)
-        for _ in range(100):
-            if os.stat(spawner_socket).st_mode & 0o777 == 0o600:
-                break
-            await anyio.sleep(0.02)
         assert os.stat(spawner_socket).st_mode & 0o777 == 0o600
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(spawner_socket)                      # listening already
+        assert given == [False]                                 # the daemon's before it is there
         tg.cancel_scope.cancel()
     assert not os.path.exists(spawner_socket)
 

@@ -141,12 +141,17 @@ async def run_spawner(socket_path: str, daemon_uid: int, handle_signals: bool = 
     path = Path(socket_path)
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
-    # Only the daemon's account can connect; the peer check below is the rule,
-    # this keeps everyone else from reaching it at all. Changed after it is
-    # made, by name: safe as the folder is root's (prepare_runtime), or, inside
-    # a person's daemon, theirs.
-    listener = await anyio.create_unix_listener(path, mode=0o600)
-    os.chown(path, daemon_uid, -1)
+    # Made under another name and renamed into place once it listens and is
+    # the daemon's: its name is what the daemon waits for, so it appears only
+    # ready. Only the daemon's account can connect; the peer check below is the
+    # rule, this keeps everyone else from reaching it at all. Changed by name:
+    # safe as the folder is root's (prepare_runtime), or, inside a person's
+    # daemon, theirs.
+    making = path.with_name(path.name + ".new")
+    making.unlink(missing_ok=True)
+    listener = await anyio.create_unix_listener(making, mode=0o600)
+    os.chown(making, daemon_uid, -1)
+    os.rename(making, path)
     logger.info("Spawner listening on %s for uid %d", path, daemon_uid)
     try:
         await _serve(listener, path, daemon_uid, handle_signals)
