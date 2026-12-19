@@ -1,0 +1,1 @@
+{"id":"10b6d221f0d8924461410f5b3f0d1147.39b1ea55cd029855eab2266110bfa88a","fullName":"tests.unit.test_machine_macos#test_the_daemons_state","name":"test_the_daemons_state[0-system/dev.steerholm.daemon = {\\n\\tstate = spawn scheduled\\n\\tlast exit code = (never exited)\\n-running]","status":"passed","testResultsByEnv":{"default":"6cde27d5fe2fedba1b3c37e3f8517eac"}}

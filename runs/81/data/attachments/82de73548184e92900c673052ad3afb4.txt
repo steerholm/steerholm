@@ -1,0 +1,2 @@
+The daemon did not start. See: \Library\Logs\Steerholm (daemon/daemon.log, 
+daemon.err; with sudo, spawner/)

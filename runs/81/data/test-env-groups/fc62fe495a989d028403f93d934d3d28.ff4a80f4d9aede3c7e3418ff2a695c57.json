@@ -1,0 +1,1 @@
+{"id":"fc62fe495a989d028403f93d934d3d28.ff4a80f4d9aede3c7e3418ff2a695c57","fullName":"tests.unit.test_migrations#test_the_refusal_says_where_the_daemon_log_is","name":"test_the_refusal_says_where_the_daemon_log_is[linux-sudo journalctl -u steerholm.service -u steerholm-spawner.service]","status":"passed","testResultsByEnv":{"default":"2e0bf2d0768fabd4776607f681cc7900"}}

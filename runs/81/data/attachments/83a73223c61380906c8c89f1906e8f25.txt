@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:1050 Listening on http://127.0.0.1:0/mcp
+INFO     steerholm.spawner:spawner_win.py:162 Spawner listening on \\.\pipe\steerholm-spawner-2024-b77f2d19 for S-1-5-21-1326781838-1725453237-3268527573-500

@@ -1,0 +1,1 @@
+{"id":"5d9211fec4804f8fecf88989c9e90ba6.d41d8cd98f00b204e9800998ecf8427e","fullName":"smoke.scenario::purge removes the state, the environment file and the logs (linux-x64)","name":"purge removes the state, the environment file and the logs (linux-x64)","status":"passed","testResultsByEnv":{"default":"17348026fd22b11f086684f051ee7fea"}}
