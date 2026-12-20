@@ -1,0 +1,1 @@
+{"id":"b447dc169135711672daedc349d7dc72.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_machine_macos#test_stop_ends_the_daemon_before_the_spawner","name":"test_stop_ends_the_daemon_before_the_spawner","status":"passed","testResultsByEnv":{"default":"625f562733a9da2fcb5a0f6853113559"}}
