@@ -515,16 +515,37 @@ def test_start_says_a_daemon_that_did_not_come_up(monkeypatch, platform):
 
 @pytest.mark.skipif(os.name == "nt", reason="geteuid")
 def test_start_by_someone_the_daemon_keeps_out_says_it_runs(monkeypatch):
-    # Started with sudo by an administrator outside the group: it answers.
+    # Started with sudo by an administrator outside the group, reaching the
+    # daemon: its own refusal is an answer.
     monkeypatch.setattr("sys.platform", "linux")
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
 
     def refused(op):
-        raise m.admin.NotAllowed(m.admin.NOT_ALLOWED)
+        raise m.admin.AdminError(m.admin.NOT_ALLOWED)
     monkeypatch.setattr(m.admin, "request", refused)
     result = runner.invoke(app, ["start"])
     assert result.exit_code == 0 and "Steerholm is running" in result.output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="geteuid")
+@pytest.mark.parametrize("state, code, said", [
+    ("running", 4, "cannot check it"), ("restarting", 1, "did not start"),
+    ("failed", 1, "did not start")])
+def test_start_by_someone_the_os_keeps_out_asks_the_service(monkeypatch, state, code, said):
+    # Just added to the group, not signed in again: the OS refuses the
+    # connection, so the daemon's state is its service's.
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
+    monkeypatch.setattr(m, "_service_state", lambda: state)
+
+    def refused(op):
+        raise m.admin.NotAllowed(m.admin.JOINED_AFTER_SIGN_IN)
+    monkeypatch.setattr(m.admin, "request", refused)
+    result = runner.invoke(app, ["start"])
+    assert result.exit_code == code and said in result.output
+    assert "Steerholm is running" not in result.output
 
 
 @pytest.mark.skipif(os.name == "nt", reason="geteuid")
