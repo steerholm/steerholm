@@ -156,9 +156,16 @@ check "holm stop succeeds" Service test $? = 0
 check "holm stop stops it" Service bash -c "! curl -fsS http://127.0.0.1:4767/healthz"
 said="$(as_member "'$BIN' status" 2>&1)"; rc=$?
 check "holm status says so" Service test "$rc/$said" = "3/Daemon is not running."
-"$BIN" start
+as_member "'$BIN' start"
 check "holm start succeeds" Service test $? = 0
 daemon_up; check "holm start starts it" Service test $? = 0 || diagnose
+if [ "$OSNAME" = Linux ]; then
+  # Kept out by the OS: the service runs it, the daemon cannot be checked.
+  said="$("$BIN" start 2>&1)"; rc=$?
+  check "holm start in a session from before joining cannot check it" Service test "$rc" = 4
+  check "holm start there is told to sign in again" Service \
+    contains "$(tr -s ' \n' ' ' <<<"$said")" "Sign out and back in"
+fi
 said="$(as_member "'$BIN' status" 2>&1)"; rc=$?
 check "holm status says it runs" Service test "$rc/$said" = "0/Daemon is running."
 if [ "$OSNAME" = macOS ]; then
