@@ -1,0 +1,1 @@
+{"id":"fc18886a0183c6ab6ec2d9b1bb9979c6.d41d8cd98f00b204e9800998ecf8427e","fullName":"smoke.scenario::purge removes the state, the environment file and the logs (windows-x64)","name":"purge removes the state, the environment file and the logs (windows-x64)","status":"passed","testResultsByEnv":{"default":"ad765725119c72efe0d14e1108e3718e"}}

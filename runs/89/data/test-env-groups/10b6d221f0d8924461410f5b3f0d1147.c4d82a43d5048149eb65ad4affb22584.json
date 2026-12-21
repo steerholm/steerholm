@@ -1,0 +1,1 @@
+{"id":"10b6d221f0d8924461410f5b3f0d1147.c4d82a43d5048149eb65ad4affb22584","fullName":"tests.unit.test_machine_macos#test_the_daemons_state","name":"test_the_daemons_state[0-system/dev.steerholm.daemon = {\\n\\tstate = not running\\n-stopped]","status":"passed","testResultsByEnv":{"default":"07f744b385edec579a8fa7fcdcfab360"}}

@@ -1,0 +1,1 @@
+{"id":"f719126050bda0baa450fb8dfab237af.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.integration.test_spawner#test_a_servers_stderr_without_newlines_is_logged_in_bounded_pieces","name":"test_a_servers_stderr_without_newlines_is_logged_in_bounded_pieces","status":"passed","testResultsByEnv":{"default":"e56f2e68232a82b94a3b690971343acc"}}
