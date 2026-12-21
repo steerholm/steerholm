@@ -27,6 +27,11 @@ foreach ($name in 'Steerholm', 'SteerholmSpawner') {
     sc.exe delete $name | Out-Null
     Info "Removed the $name service."
 }
+# Anything else still running from it (a single-file build's second
+# process, a holm still open) holds its files.
+$running = { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$installDir\", 'OrdinalIgnoreCase') } }
+for ($i = 0; $i -lt 30 -and (& $running); $i++) { Start-Sleep -Seconds 1 }
+foreach ($p in & $running) { Write-Host "[!] Still running from ${installDir}: $($p.Name) ($($p.Id))" }
 
 # ── 2. The binaries and their PATH entry ───────────────────────────
 if (Test-Path $installDir) {

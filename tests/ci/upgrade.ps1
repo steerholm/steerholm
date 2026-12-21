@@ -130,14 +130,19 @@ Pop-Location
 Import-Certificate -FilePath (Join-Path $standin 'ca.crt') -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
 Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n127.0.0.1 github.com api.github.com"
 Clear-DnsClientCache
+$standinLog = Join-Path $standin 'requests.log'
 Start-Process python -ArgumentList 'tests/ci/github_standin.py', '--dir', $release, '--tag', $TAG,
-    '--cert', (Join-Path $standin 'site.crt'), '--key', (Join-Path $standin 'site.key') -WindowStyle Hidden
+    '--cert', (Join-Path $standin 'site.crt'), '--key', (Join-Path $standin 'site.key') -WindowStyle Hidden `
+    -RedirectStandardError $standinLog
 for ($i = 0; $i -lt 20; $i++) {
     try { Invoke-RestMethod "https://api.github.com/repos/$REPO/releases/latest" | Out-Null; break } catch { Start-Sleep -Milliseconds 500 }
 }
 
 # ── The upgrade ──────────────────────────────────────────────────────
 if ($env:ROUTE -eq 'update') {
+    Write-Host '── what their updater sees'
+    & $OLD update --check 2>&1 | Out-String | Write-Host
+    python -c "import json,urllib.request as u; print(json.load(u.urlopen('https://api.github.com/repos/$REPO/releases/latest'))['tag_name'])" 2>&1 | Write-Host
     $out = & $OLD update --yes 2>&1 | Out-String
     $rc = $LASTEXITCODE
     Check "the update succeeds (rc $rc)" { $rc -eq 0 } | Out-Null
@@ -147,6 +152,7 @@ if ($env:ROUTE -eq 'update') {
     Check "the install succeeds (rc $rc)" { $rc -eq 0 } | Out-Null
 }
 Write-Host $out
+if (Test-Path $standinLog) { Write-Host '── the stand-in served'; Get-Content $standinLog | Write-Host }
 
 # ── What they have now ───────────────────────────────────────────────
 if (-not (Check 'the system services run' { ServicesRun })) { Diagnose }
