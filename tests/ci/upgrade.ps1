@@ -91,7 +91,9 @@ function Diagnose {
 # session has no usable Credential Manager; their daemon inherits it.
 $env:PYTHON_KEYRING_BACKEND = 'keyrings.alt.file.PlaintextKeyring'
 $env:STEERHOLM_VERSION = "v$env:VERSION"
-Invoke-RestMethod "https://github.com/$REPO/releases/download/v$env:VERSION/install.ps1" | Invoke-Expression
+# In a scope of its own: run by `iex` here, its variables would be this
+# script's (PowerShell's names ignore case: its $tag is $TAG).
+& ([scriptblock]::Create((Invoke-RestMethod "https://github.com/$REPO/releases/download/v$env:VERSION/install.ps1")))
 Remove-Item Env:STEERHOLM_VERSION
 # Its logon task does not fire on a runner, which has no interactive session:
 # the daemon it runs, started as it would.
