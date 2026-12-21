@@ -6,6 +6,16 @@ $ErrorActionPreference = "Stop"
 # instead of its own.
 Get-ChildItem Env: | Where-Object { $_.Name -like '_PYI_*' } |
     ForEach-Object { Remove-Item "Env:$($_.Name)" }
+# Started from a holm run in PowerShell 7, Windows PowerShell inherits 7's
+# module paths and cannot load its own (Get-FileHash, Expand-Archive). Its
+# defaults, as PowerShell 7 itself sets them when it starts Windows PowerShell.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = @(
+        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'),
+        (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),
+        (Join-Path $PSHOME 'Modules')
+    ) -join ';'
+}
 
 $Repo = "steerholm/steerholm"
 $Platform = "windows-x64"
