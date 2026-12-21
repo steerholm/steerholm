@@ -36,6 +36,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
@@ -117,9 +118,10 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
     Linux: a systemd user unit, stopped through their own service manager
     (`systemctl --user -M` needs systemd 248; Ubuntu 20.04 has 245). macOS: a
     LaunchAgent, in their GUI session or, signed in only remotely, their user
-    domain."""
-    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
-        return                              # Windows: its own step; a SID, not a uid
+    domain. Windows: their logon task (_retire_logon_task)."""
+    if os.name == "nt":
+        _retire_logon_task(identity)
+        return
     uid = int(identity[4:])
     old = home / ".local" / "bin" / "holm"
     if sys.platform.startswith("linux"):
@@ -151,6 +153,65 @@ def _retire_per_user_daemon(identity: str, home: Path) -> None:
         old.unlink()
 
 
+_TASK = "Steerholm"                         # the per-user install's logon task
+
+
+def _retire_logon_task(identity: str) -> None:
+    """Windows: the person's logon task, the holmd.exe it ran, their
+    `%LOCALAPPDATA%\\steerholm\\bin` and its entry on their PATH. Setup runs
+    elevated in their own session (invoking_person), so all of it is theirs
+    to this process. Their holm.exe may be the `holm update` that ran this
+    setup: a file that cannot be removed while it runs goes at the next
+    restart."""
+    from ..admin import account_name
+    run = lambda *command: subprocess.run(list(command), capture_output=True, text=True,
+                                          env=child_env())
+    folder = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "steerholm" / "bin"
+    if run("schtasks", "/Query", "/TN", _TASK).returncode != 0 and not folder.is_dir():
+        return                              # no per-user install here
+    run("schtasks", "/End", "/TN", _TASK)
+    run("schtasks", "/Delete", "/TN", _TASK, "/F")
+    # holmd.exe is a single-file build, a launcher and the daemon it started:
+    # the tree, and only this person's.
+    who = f"USERNAME eq {account_name(identity)}"
+    run("taskkill", "/F", "/T", "/FI", who, "/IM", "holmd.exe")
+    for _ in range(300):
+        listed = run("tasklist", "/NH", "/FI", who, "/FI", "IMAGENAME eq holmd.exe").stdout
+        if "holmd.exe" not in listed.lower():
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError("Your per-user Steerholm daemon did not stop.")
+    _remove_from_user_path(str(folder))
+    if folder.is_dir():
+        for item in folder.iterdir():
+            _remove_now_or_at_restart(item)
+        _remove_now_or_at_restart(folder)
+
+
+def _remove_from_user_path(folder: str) -> None:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            value, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            return
+        kept = [entry for entry in value.split(";")
+                if entry and os.path.normcase(entry.rstrip("\\")) != os.path.normcase(folder)]
+        if ";".join(kept) != value:
+            winreg.SetValueEx(key, "Path", 0, kind, ";".join(kept))
+
+
+def _remove_now_or_at_restart(path: Path) -> None:
+    try:
+        path.rmdir() if path.is_dir() else path.unlink()
+    except OSError:
+        import win32api
+        import win32file
+        win32api.MoveFileEx(str(path), None, win32file.MOVEFILE_DELAY_UNTIL_REBOOT)
+
+
 def _wait_until_ended(uid: int, binary: Path) -> None:
     """Their daemon gone before their folder is moved: not their `holm
     update` that ran this setup, which runs the same file."""
@@ -177,7 +238,12 @@ def _move(source: Path, identity: str, store: Path) -> None:
     config.json last and flushed before it, as the migration engine commits its
     marker: a store holds config.json only once the move is whole."""
     staged = store / STAGING
-    staged.mkdir()
+    if os.name == "nt":
+        # Administrators' alone from the start, as root's is on Unix.
+        from .. import winacl
+        winacl.make_folder(staged, winacl.ADMINS)
+    else:
+        staged.mkdir()
     for name in _STATE:
         item = source / name
         if item.is_dir():
@@ -227,13 +293,21 @@ def _tally(source: Path) -> Moved:
 
 
 def _give_to_store_owner(staged: Path, store: Path) -> None:
-    """The service account's, and no one else's, as the daemon keeps them. On
-    Windows the store's access list is inherited.
+    """The service account's, and no one else's, as the daemon keeps them.
 
     Deepest first, each folder given away only once what is in it is: until
-    then it is root's, so no name in it can be swapped for a link that root
-    would follow. Folders by their open descriptor, not their name."""
+    then it is root's (Administrators'), so no name in it can be swapped for a
+    link that root would follow. On Unix folders by their open descriptor,
+    not their name. On Windows each gets the store's access list of its own:
+    a move does not change what a file inherited."""
     if os.name == "nt":
+        from .. import winacl
+        from ..config import DAEMON_SID
+        grants = list(winacl.ADMINS) + [(DAEMON_SID, winacl.FULL)]
+        for folder, _, files in os.walk(staged, topdown=False):
+            for name in files:
+                winacl.give(Path(folder, name), grants, folder=False)
+            winacl.give(Path(folder), grants, folder=True)
         return
     info = store.stat()
     for _, _, files, folder in os.fwalk(staged, topdown=False):

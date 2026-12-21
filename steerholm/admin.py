@@ -58,7 +58,7 @@ class ChannelInUse(Exception):
 GROUP = "steerholm"            # on Windows too: group names there ignore case
 _ADMINISTRATORS = "S-1-5-32-544"
 _SYSTEM = "S-1-5-18"
-_LOCAL_SERVICE = _config._LOCAL_SERVICE
+_DAEMON_SID = _config.DAEMON_SID
 JOINED_AFTER_SIGN_IN = (f"You were added to the {GROUP} group after this session started. "
                         f"Sign out and back in (or open a new login shell) to use Steerholm.")
 NOT_ALLOWED = (f"Only members of the {GROUP} group can use Steerholm on this machine. "
@@ -97,13 +97,13 @@ own_identity = _config.own_identity
 
 
 # Accounts that can own nothing that runs: root, and on Windows SYSTEM,
-# LocalService and NetworkService. A server runs as its owner, and the spawner
-# never launches as these.
+# LocalService, NetworkService and every service's virtual account (S-1-5-80).
+# A server runs as its owner, and the spawner never launches as these.
 _SYSTEM_ACCOUNTS = {"uid:0", "S-1-5-18", "S-1-5-19", "S-1-5-20"}
 
 
 def is_system_account(identity: str) -> bool:
-    return identity in _SYSTEM_ACCOUNTS
+    return identity in _SYSTEM_ACCOUNTS or identity.startswith("S-1-5-80-")
 
 
 def account_name(identity: str) -> str:
@@ -562,10 +562,11 @@ def _open_channel():
         with _open_pipe() as pipe:
             handle = msvcrt.get_osfhandle(pipe.fileno())
             # Any account can create a pipe by this name; only talk to a daemon
-            # run by this account, or the system install's (LocalService). The
-            # pipe's owner says which, with no access to its process needed.
+            # run by this account, or the system install's (its service's
+            # virtual account). The pipe's owner says which, with no access to
+            # its process needed.
             from . import winpipe
-            if winpipe.owner(handle) not in (own_identity(), _LOCAL_SERVICE):
+            if winpipe.owner(handle) not in (own_identity(), _DAEMON_SID):
                 raise AdminError(f"{PIPE_NAME} is not served by Steerholm's daemon.")
             mode = wintypes.DWORD(_PIPE_READMODE_BYTE)
             _check(_kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None))

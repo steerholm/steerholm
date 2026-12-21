@@ -379,7 +379,7 @@ def test_away_from_the_domain_the_sign_in_groups_decide(monkeypatch):
         raise RuntimeError("The domain controller cannot be reached.")
     monkeypatch.setattr(admin, "_local_groups", offline)
     monkeypatch.setattr(admin, "_group_sid", lambda: "S-1-5-21-1-2-3-4242")
-    someone, daemon = "S-1-5-21-1-2-3-1001", "S-1-5-19"
+    someone, daemon = "S-1-5-21-1-2-3-1001", admin._DAEMON_SID
     assert admin.may_administer(someone, daemon, {"S-1-5-21-1-2-3-4242"})       # a member
     assert admin.may_administer(someone, daemon, {"S-1-5-32-544"})             # an administrator
     assert not admin.may_administer(someone, daemon, {"S-1-5-32-545"})         # just a user

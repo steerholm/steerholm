@@ -51,11 +51,11 @@ jobs:
       - name: Build holm
         run: pyinstaller --onefile --name holm --collect-all keyrings.alt entry_holm.py
 
-      # Windowless daemon used by the per-user logon task so no console window
-      # appears. Same gateway as `holm serve`; --windowed = GUI subsystem.
-      - name: Build holmd (Windows, windowless daemon)
+      # The system install's Windows services (daemon and spawner): no console.
+      # win32timezone: imported by pywin32's service framework at run time.
+      - name: Build holmd (Windows services)
         if: runner.os == 'Windows'
-        run: pyinstaller --onefile --windowed --name holmd --collect-all keyrings.alt entry_holmd.py
+        run: pyinstaller --onefile --windowed --name holmd --collect-all keyrings.alt --hidden-import win32timezone entry_holmd.py
 
       - name: Package (Unix)
         if: runner.os != 'Windows'

@@ -22,7 +22,6 @@ def cli(config_manager, monkeypatch):
     in-process gateway; the HTTP side of the daemon is reported down (no network)
     so command output is deterministic."""
     from conftest import in_process_admin, make_gateway
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
     monkeypatch.setattr(m.admin, "request", in_process_admin(make_gateway(config_manager)))
     return config_manager
 
@@ -52,32 +51,6 @@ def test_format_uptime(seconds, expected):
 )
 def test_status_markup(state, needle):
     assert needle in _status_markup(state)
-
-
-# ─── _daemon_up ────────────────────────────────────────────────────
-
-
-def _fake_urlopen(payload):
-    resp = MagicMock()
-    resp.read.return_value = json.dumps(payload).encode()
-    resp.__enter__ = lambda s: resp
-    resp.__exit__ = lambda s, *a: False
-    return resp
-
-
-def test_daemon_up_true_on_signature(monkeypatch):
-    with patch("urllib.request.urlopen", return_value=_fake_urlopen({"service": "steerholm"})):
-        assert m._daemon_up("127.0.0.1", 4767) is True
-
-
-def test_daemon_up_false_on_wrong_service(monkeypatch):
-    with patch("urllib.request.urlopen", return_value=_fake_urlopen({"service": "something-else"})):
-        assert m._daemon_up("127.0.0.1", 4767) is False
-
-
-def test_daemon_up_false_on_error(monkeypatch):
-    with patch("urllib.request.urlopen", side_effect=OSError("refused")):
-        assert m._daemon_up("127.0.0.1", 4767) is False
 
 
 # ─── add / remove server ────────────────────────────────────────────
@@ -575,7 +548,7 @@ def test_a_refused_systemctl_fails_the_command_linux(monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["start", "stop", "status"])
-@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
 def test_service_commands_give_the_service_manager_the_users_environment(
         monkeypatch, command, platform):
     # Not the frozen binary's: with its bundled OpenSSL, systemctl failed to load
@@ -590,10 +563,8 @@ def test_service_commands_give_the_service_manager_the_users_environment(
     run = MagicMock(return_value=MagicMock(returncode=0, stdout="active\n", stderr=""))
     monkeypatch.setattr("subprocess.run", run)
     monkeypatch.setattr("time.sleep", lambda *_: None)
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: command == "start")
     runner.invoke(app, [command])
-    # Windows `status` only probes the port; everything else runs a process.
-    assert run.called or (platform, command) == ("win32", "status")
+    assert run.called
     for call in run.call_args_list:
         assert "LD_LIBRARY_PATH" not in call.kwargs["env"]
 
@@ -671,29 +642,67 @@ def test_without_a_system_install_darwin_it_fails_before_sudo(monkeypatch, comma
     run.assert_not_called()
 
 
-def test_start_win32_up(monkeypatch):
+@pytest.fixture
+def windows(monkeypatch):
+    """The Windows services, stood in for: what was asked of them, and whether
+    this holm runs elevated."""
+    import types
+    import steerholm
+    from steerholm import machine
+    done = []
+    services = types.SimpleNamespace(
+        DAEMON_SERVICE="Steerholm", LOG_HINT=r"C:\ProgramData\Steerholm\logs",
+        installed=lambda: True, state=lambda: "running",
+        start=lambda: done.append("start"), stop=lambda: done.append("stop"))
+    monkeypatch.setitem(sys.modules, "steerholm.machine_windows", services)
+    monkeypatch.setattr(steerholm, "machine_windows", services, raising=False)
     monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
-    monkeypatch.setattr("time.sleep", lambda *_: None)
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: True)
-    assert "started" in runner.invoke(app, ["start"]).output.lower()
+    monkeypatch.setattr(machine, "is_elevated", lambda: True)
+    monkeypatch.setattr(m.admin, "request", lambda op, **a: {})
+    return services, done
 
 
-def test_start_win32_never_comes_up(monkeypatch):
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
-    monkeypatch.setattr("time.sleep", lambda *_: None)
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
+@pytest.mark.parametrize("command, said", [("start", "Steerholm is running"),
+                                           ("stop", "Daemon stopped")])
+def test_start_and_stop_win32_as_an_administrator(windows, command, said):
+    services, done = windows
+    result = runner.invoke(app, [command])
+    assert result.exit_code == 0 and said in result.output
+    assert done == [command]
+
+
+@pytest.mark.parametrize("command", ["start", "stop"])
+def test_start_and_stop_win32_ask_for_an_administrator_for_the_service_step(
+        windows, monkeypatch, command):
+    from steerholm import machine
+    services, done = windows
+    monkeypatch.setattr(machine, "is_elevated", lambda: False)
+    asked = []
+    monkeypatch.setattr(m, "_run_elevated", lambda args: asked.append(args) or 0)
+    result = runner.invoke(app, [command])
+    assert result.exit_code == 0 and asked == [[command, "--elevated"]] and done == []
+
+
+def test_start_win32_elevated_is_the_service_step_alone(windows, monkeypatch):
+    services, done = windows
+    monkeypatch.setattr(m.admin, "request", MagicMock(side_effect=AssertionError("reported")))
+    result = runner.invoke(app, ["start", "--elevated"])
+    assert result.exit_code == 0 and done == ["start"]
+
+
+def test_start_win32_refused_elevation_or_failed_says_so(windows, monkeypatch):
+    from steerholm import machine
+    monkeypatch.setattr(machine, "is_elevated", lambda: False)
+    monkeypatch.setattr(m, "_run_elevated", lambda args: 1)
     result = runner.invoke(app, ["start"])
-    assert result.exit_code == 1
+    assert result.exit_code == 1 and "did not start" in result.output
 
 
-def test_start_win32_schtasks_fails(monkeypatch):
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("subprocess.run",
-                        MagicMock(return_value=MagicMock(returncode=1, stderr="boom")))
+def test_start_win32_without_the_system_install_says_so(windows):
+    services, done = windows
+    services.installed = lambda: False
     result = runner.invoke(app, ["start"])
-    assert result.exit_code == 1
+    assert result.exit_code == 1 and "No system install" in result.output and done == []
 
 
 def test_start_unsupported(monkeypatch):
@@ -732,36 +741,6 @@ def test_stop_darwin_that_does_not_stop_says_so(launchd, monkeypatch):
     assert result.exit_code == 1 and "did not stop" in result.output
 
 
-def test_stop_win32_goes_down(monkeypatch):
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("subprocess.run", MagicMock())
-    monkeypatch.setattr("time.sleep", lambda *_: None)
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
-    assert "stopped" in runner.invoke(app, ["stop"]).output.lower()
-
-
-def test_stop_win32_ends_the_daemon_process_not_just_the_task(monkeypatch):
-    # holmd.exe is a launcher plus the process that serves the port; ending the
-    # task ended the launcher and left the daemon answering.
-    monkeypatch.setattr("sys.platform", "win32")
-    run = MagicMock()
-    monkeypatch.setattr("subprocess.run", run)
-    monkeypatch.setattr("time.sleep", lambda *_: None)
-    monkeypatch.setattr("getpass.getuser", lambda: "alice")
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
-    assert runner.invoke(app, ["stop"]).exit_code == 0
-    kills = [c.args[0] for c in run.call_args_list if c.args[0][0] == "taskkill"]
-    assert kills == [["taskkill", "/F", "/T", "/FI", "USERNAME eq alice", "/IM", "holmd.exe"]]
-
-
-def test_stop_win32_still_listening(monkeypatch):
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr("subprocess.run", MagicMock())
-    monkeypatch.setattr("time.sleep", lambda *_: None)
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: True)
-    assert runner.invoke(app, ["stop"]).exit_code == 1
-
-
 def test_stop_unsupported(monkeypatch):
     monkeypatch.setattr("sys.platform", "sunos")
     assert runner.invoke(app, ["stop"]).exit_code == 1
@@ -798,17 +777,15 @@ def test_status_when_the_daemon_does_not_answer(daemon_down, monkeypatch, platfo
         assert run.call_args.args[0] == ["systemctl", "is-active", "steerholm"]  # the system unit
 
 
-def test_status_win32_up(monkeypatch):
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: True)
-    assert "running" in runner.invoke(app, ["status"]).output.lower()
-
-
-def test_status_win32_down(daemon_down, monkeypatch):
-    monkeypatch.setattr("sys.platform", "win32")
-    monkeypatch.setattr(m, "_daemon_up", lambda *a, **k: False)
+@pytest.mark.parametrize("state, said, code", [
+    ("running", "Daemon is running but not answering.", 1),
+    ("restarting", "Daemon is restarting after a failure.", 1),
+    ("stopped", "Daemon is not running.", 3)])
+def test_status_win32_when_the_daemon_does_not_answer(windows, daemon_down, state, said, code):
+    services, _ = windows
+    services.state = lambda: state
     result = runner.invoke(app, ["status"])
-    assert result.exit_code == 3 and "not running" in result.output.lower()
+    assert result.exit_code == code and said in result.output
 
 
 def test_status_unsupported(monkeypatch):
@@ -1548,8 +1525,8 @@ class TestInstallersInvokeRealCommands:
         import re
 
         ps1 = self._scripts()[1].read_text()
-        called = set(re.findall(r'&[^\S\n]+\$\w*[Ee]xe[^\S\n]+([a-z-]+)', ps1))
-        called |= set(re.findall(r'-Argument\s+"([a-z-]+)"', ps1))
+        called = set(re.findall(r'&[^\S\n]+\$holm[^\S\n]+([a-z-]+)', ps1))
+        assert called, "install.ps1 calls no holm command this test can see"
         missing = called - self._names()
         assert not missing, f"install.ps1 calls commands that do not exist: {missing}"
 
@@ -1774,6 +1751,7 @@ def test_the_installer_refuses_a_download_it_cannot_verify(tmp_path):
     assert not list(tmp.iterdir())     # nor the downloaded archive left behind
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows installer, run as an administrator")
 class TestWindowsInstallerFailures:
     """install.ps1 is run two ways: as a file by `holm update`, whose exit code
     the updater reads, and as `irm ... | iex` inside the user's own session,
@@ -1853,6 +1831,7 @@ class TestUnixInstallerReportsTheReleaseServer:
         assert "Could not reach the release server" in out
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows installer, run as an administrator")
 def test_windows_installer_reports_what_the_release_server_answered(tmp_path):
     # Its single catch printed only "(403) Forbidden"; the server's explanation
     # is in the error's details.
@@ -1896,48 +1875,6 @@ def test_windows_installer_reports_what_the_release_server_answered(tmp_path):
     assert result.returncode == 1
     assert ("The release server answered 403: API rate limit exceeded for 1.2.3.4. "
             "Try again later.") in result.stdout
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="drives install.ps1 under a POSIX parent")
-def test_windows_installer_ends_an_old_updater(tmp_path):
-    # rc.2 cleared the updater's PID before reading it, so it ended PID 0 and
-    # the updater ran on into its zlib.error. Run on Linux/macOS: the kernel32
-    # call cannot load there, so this covers the fallback that ends it anyway.
-    import os
-    import shutil
-    import subprocess
-    import zipfile
-    from pathlib import Path
-
-    pwsh = shutil.which("pwsh")
-    if pwsh is None:
-        pytest.skip("needs PowerShell (pwsh)")
-    local = tmp_path / "local"
-    installed = local / "steerholm" / "bin" / "holm.exe"   # Join-Path makes "\\" a "/" here
-    archive = tmp_path / "new.zip"
-    with zipfile.ZipFile(archive, "w") as z:
-        z.writestr("holm.exe", "the new binary")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI_")}
-    env.update(LOCALAPPDATA=str(local), APPDATA=str(tmp_path / "roaming"),
-               STEERHOLM_LOCAL_ARCHIVE=str(archive), STEERHOLM_NO_SERVICE="1",
-               TEMP=str(tmp_path), _PYI_ARCHIVE_FILE=str(installed))
-    script = Path(__file__).resolve().parents[2] / "scripts" / "install.ps1"
-    # Windows-only lookups, answered as Windows would for this process tree.
-    command = ("function Get-CimInstance { [pscustomobject]@{ ParentProcessId = (Get-Process -Id $PID).Parent.Id } }; "
-               "function Get-ScheduledTask { $null }; "
-               f"& '{script}'")
-    # Stands in for the old updater: waits for the installer, then carries on.
-    # The installer runs in a group of its own, as nothing else in the test may be
-    # in reach of the rc.2 bug: it ended "PID 0", which outside Windows means
-    # every process in the caller's process group.
-    updater = ("import subprocess, sys; "
-               "subprocess.run(sys.argv[1:], start_new_session=True); "
-               "print('UPDATER-CARRIED-ON', flush=True)")
-    parent = subprocess.run([sys.executable, "-c", updater,
-                             pwsh, "-NoProfile", "-NonInteractive", "-Command", command],
-                            env=env, capture_output=True, text=True, timeout=120)
-    assert "UPDATER-CARRIED-ON" not in parent.stdout, parent.stdout + parent.stderr
-    assert parent.returncode != 0
 
 
 def test_add_server_with_the_daemon_stopped_changes_nothing(cli, daemon_down):

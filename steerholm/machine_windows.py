@@ -1,0 +1,272 @@
+"""The system install on Windows: what `holm setup` makes the machine.
+
+Declarative: each part is checked and brought to what it should be, so
+running it again changes nothing. The steerholm group, the system folder with
+the store, the logs and the environment file, and two Windows services run by
+holmd.exe: the spawner as LocalSystem, the daemon as its own virtual account
+(NT SERVICE\\Steerholm), started after the spawner.
+
+What SYSTEM or an administrator writes is never in a folder the daemon's
+account can write (as on macOS): the system folder and the logs folder are
+theirs, the store and the daemon's logs folder the daemon's.
+"""
+import time
+from pathlib import Path
+from typing import Optional
+
+import pywintypes
+import win32api
+import win32con
+import win32event
+import win32net
+import win32security
+import win32service
+
+from . import winacl
+from .admin import GROUP, _group_sid
+from .config import DAEMON_SERVICE, DAEMON_SID, system_folder, system_logs, system_store
+from .machine import binary
+
+SPAWNER_SERVICE = "SteerholmSpawner"
+ACCOUNT = f"NT SERVICE\\{DAEMON_SERVICE}"
+ENVIRONMENT = system_folder() / "environment"
+LOG_HINT = f"{system_logs()} (daemon\\daemon.log; as an administrator, spawner\\)"
+
+_ENVIRONMENT_TEMPLATE = """\
+# The environment of Steerholm's daemon, a Windows service: it gets no one's
+# environment. Set a proxy here if its connections to remote servers need
+# one, then, as an administrator: holm stop; holm start
+#
+# One KEY=VALUE per line, the value as it is: no quotes.
+#
+# HTTPS_PROXY=http://proxy.example.com:3128
+# HTTP_PROXY=http://proxy.example.com:3128
+# NO_PROXY=localhost,127.0.0.1
+"""
+
+_ERROR_SERVICE_DOES_NOT_EXIST = 1060
+_ERROR_SERVICE_NOT_ACTIVE = 1062
+_ERROR_SERVICE_ALREADY_RUNNING = 1056
+_ERROR_ALIAS_EXISTS = 1379
+_NERR_GROUP_EXISTS = 2223
+_STOP_WAIT = 30                         # seconds; as launchd gives a job 20
+
+
+def _layout():
+    """Each folder with its access list, the one above first."""
+    admins = list(winacl.ADMINS)
+    group = _group_sid()
+    readers = [(group, winacl.READ)] if group else []
+    logs = system_logs()
+    return [
+        (system_folder(), admins + [(DAEMON_SID, winacl.READ)]),
+        (system_store(), admins + [(DAEMON_SID, winacl.FULL)]),
+        (logs, admins + readers),
+        (logs / "daemon", admins + [(DAEMON_SID, winacl.FULL)] + readers),
+        (logs / "spawner", admins),            # the servers' stderr is in it
+    ]
+
+
+def _services(holmd: str) -> list:
+    """(name, display name, command line, account, dependencies, description)."""
+    return [
+        (SPAWNER_SERVICE, "Steerholm spawner", f'"{holmd}" service spawner', "LocalSystem", None,
+         "Starts MCP servers as their owners for the Steerholm daemon."),
+        (DAEMON_SERVICE, "Steerholm", f'"{holmd}" service daemon', ACCOUNT, [SPAWNER_SERVICE],
+         "Steerholm, the MCP permission gateway."),
+    ]
+
+
+def apply(person: Optional[str]) -> bool:
+    """Bring the machine to the system install's desired state. `person`: the
+    SID of the account that ran setup, added to the group. Returns whether
+    this added them: their sessions get the group only once they sign in
+    again."""
+    _group()
+    joined = bool(person) and not _member(person)
+    if joined:
+        win32net.NetLocalGroupAddMembers(None, GROUP, 0,
+                                         [{"sid": win32security.ConvertStringSidToSid(person)}])
+    for folder, grants in _layout():
+        if not folder.is_dir():
+            folder.mkdir()
+        winacl.give(folder, grants, folder=True)
+    if not ENVIRONMENT.exists():
+        # The system folder's entries: administrators write it, the daemon reads.
+        ENVIRONMENT.write_text(_ENVIRONMENT_TEMPLATE, encoding="utf-8")
+    holmd = str(Path(binary()).with_name("holmd.exe"))
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ALL_ACCESS)
+    try:
+        for service in _services(holmd):
+            _define(scm, *service)
+    finally:
+        win32service.CloseServiceHandle(scm)
+    return joined
+
+
+def _define(scm, name, display, command, account, depends, description) -> None:
+    access = win32service.SERVICE_ALL_ACCESS
+    kind, start = win32service.SERVICE_WIN32_OWN_PROCESS, win32service.SERVICE_AUTO_START
+    error = win32service.SERVICE_ERROR_NORMAL
+    try:
+        handle = win32service.OpenService(scm, name, access)
+        win32service.ChangeServiceConfig(handle, kind, start, error, command, None, 0,
+                                         depends or [], account, None, display)
+    except pywintypes.error as e:
+        if e.winerror != _ERROR_SERVICE_DOES_NOT_EXIST:
+            raise
+        handle = win32service.CreateService(scm, name, display, access, kind, start, error,
+                                            command, None, 0, depends, account, None)
+    try:
+        win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_DESCRIPTION,
+                                          description)
+        if account == ACCOUNT:
+            # Its own SID in its token: what the virtual account is.
+            win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_SERVICE_SID_INFO,
+                                              win32service.SERVICE_SID_TYPE_UNRESTRICTED)
+        # Restarted when it fails, as systemd's Restart=on-failure; a failure
+        # it reports itself counts too, not only a crash.
+        win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_FAILURE_ACTIONS, {
+            "ResetPeriod": 24 * 3600, "RebootMsg": None, "Command": None,
+            "Actions": [(win32service.SC_ACTION_RESTART, 5000)] * 3})
+        win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
+                                          True)
+    finally:
+        win32service.CloseServiceHandle(handle)
+
+
+def installed() -> bool:
+    return _status(DAEMON_SERVICE) is not None
+
+
+def _said(action):
+    """What the service manager refused, as RuntimeError: said to the user."""
+    def wrapped():
+        try:
+            action()
+        except pywintypes.error as e:
+            raise RuntimeError(f"{e.funcname}: {e.strerror}") from None
+    wrapped.__doc__ = action.__doc__
+    return wrapped
+
+
+@_said
+def stop() -> None:
+    """Both services stopped, and their processes gone: until then they hold
+    the binary, which an update replaces. The daemon first, as it depends on
+    the spawner."""
+    for name in (DAEMON_SERVICE, SPAWNER_SERVICE):
+        status = _status(name)
+        if status is None or status["CurrentState"] == win32service.SERVICE_STOPPED:
+            continue
+        process = _open_process(status["ProcessId"])
+        try:
+            try:
+                _control(name, win32service.SERVICE_CONTROL_STOP)
+            except pywintypes.error as e:
+                if e.winerror != _ERROR_SERVICE_NOT_ACTIVE:
+                    raise
+            deadline = time.monotonic() + _STOP_WAIT
+            while (_status(name) or {}).get("CurrentState", win32service.SERVICE_STOPPED) \
+                    != win32service.SERVICE_STOPPED:
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"The {name} service did not stop.")
+                time.sleep(0.1)
+            if process and win32event.WaitForSingleObject(
+                    process, _STOP_WAIT * 1000) == win32con.WAIT_TIMEOUT:
+                raise RuntimeError(f"The {name} service's process did not end.")
+        finally:
+            if process:
+                process.Close()
+
+
+@_said
+def start() -> None:
+    """The daemon's service, and so the spawner's, which it depends on."""
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        handle = win32service.OpenService(scm, DAEMON_SERVICE, win32service.SERVICE_START)
+        try:
+            win32service.StartService(handle, None)
+        except pywintypes.error as e:
+            if e.winerror != _ERROR_SERVICE_ALREADY_RUNNING:
+                raise RuntimeError(f"The {DAEMON_SERVICE} service did not start: "
+                                   f"{e.strerror}") from None
+        finally:
+            win32service.CloseServiceHandle(handle)
+    finally:
+        win32service.CloseServiceHandle(scm)
+
+
+def state() -> str:
+    """The daemon's service as `holm status` tells it: running, restarting (it
+    ended with an error, and is started again), or stopped."""
+    status = _status(DAEMON_SERVICE)
+    if status is None:
+        return "stopped"
+    current = status["CurrentState"]
+    if current in (win32service.SERVICE_RUNNING, win32service.SERVICE_START_PENDING,
+                   win32service.SERVICE_CONTINUE_PENDING):
+        return "running"
+    if current == win32service.SERVICE_STOPPED and status["Win32ExitCode"] not in (0, 1077):
+        return "restarting"                         # 1077: never started since boot
+    return "stopped"
+
+
+def _status(name: str) -> Optional[dict]:
+    """The service's status, or None when there is no such service."""
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        try:
+            handle = win32service.OpenService(scm, name, win32service.SERVICE_QUERY_STATUS)
+        except pywintypes.error as e:
+            if e.winerror == _ERROR_SERVICE_DOES_NOT_EXIST:
+                return None
+            raise
+        try:
+            return win32service.QueryServiceStatusEx(handle)
+        finally:
+            win32service.CloseServiceHandle(handle)
+    finally:
+        win32service.CloseServiceHandle(scm)
+
+
+def _control(name: str, control: int) -> None:
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        handle = win32service.OpenService(scm, name, win32service.SERVICE_STOP
+                                          | win32service.SERVICE_QUERY_STATUS)
+        try:
+            win32service.ControlService(handle, control)
+        finally:
+            win32service.CloseServiceHandle(handle)
+    finally:
+        win32service.CloseServiceHandle(scm)
+
+
+def _open_process(pid: int):
+    if not pid:
+        return None
+    try:
+        return win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
+    except pywintypes.error:
+        return None                                 # already gone
+
+
+def _group() -> None:
+    try:
+        win32net.NetLocalGroupAdd(None, 1, {"name": GROUP,
+                                            "comment": "May use Steerholm on this machine."})
+    except pywintypes.error as e:
+        if e.winerror not in (_ERROR_ALIAS_EXISTS, _NERR_GROUP_EXISTS):
+            raise
+
+
+def _member(sid: str) -> bool:
+    resume = 0
+    while True:
+        members, _, resume = win32net.NetLocalGroupGetMembers(None, GROUP, 0, resume)
+        if any(win32security.ConvertSidToStringSid(m["sid"]) == sid for m in members):
+            return True
+        if not resume:
+            return False

@@ -36,8 +36,23 @@ def _first_user_uid() -> int:
 
 # Below this, an account is the system's own, never a person's.
 FIRST_USER_UID = _first_user_uid()
-# The account the system install runs the daemon as on Windows: LocalService.
-_LOCAL_SERVICE = "S-1-5-19"
+
+
+def service_sid(name: str) -> str:
+    """The SID of a Windows service's virtual account, NT SERVICE\\<name>:
+    Windows derives it from the name (S-1-5-80, then the SHA-1 of the name in
+    upper case, UTF-16LE, as five numbers), so it is known before the service
+    exists."""
+    import hashlib
+    import struct
+    digest = hashlib.sha1(name.upper().encode("utf-16-le")).digest()
+    return "S-1-5-80-" + "-".join(str(n) for n in struct.unpack("<5I", digest))
+
+
+# The system install's daemon service on Windows, and the account it runs as:
+# its own virtual account, which no other service shares.
+DAEMON_SERVICE = "Steerholm"
+DAEMON_SID = service_sid(DAEMON_SERVICE)
 
 
 def own_identity() -> str:
@@ -63,10 +78,10 @@ def is_steerholm_service(identity: str) -> bool:
 
     On Linux and macOS: the account that owns the system store, which the
     installer creates for it — no name, no uid range to guess from, and on a
-    machine without the system install there is no store. On Windows:
-    LocalService."""
+    machine without the system install there is no store. On Windows: the
+    daemon service's virtual account."""
     if not identity.startswith("uid:"):
-        return identity == _LOCAL_SERVICE
+        return identity == DAEMON_SID
     try:
         return system_store().stat().st_uid == int(identity[4:])
     except OSError:
@@ -76,10 +91,17 @@ def is_steerholm_service(identity: str) -> bool:
 def system_store() -> Path:
     """The system install's state, which only its service account may write."""
     if sys.platform == "win32":
-        return Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "Steerholm"
+        return system_folder() / "state"
     if sys.platform == "darwin":
         return Path("/Library/Application Support/Steerholm")
     return Path("/var/lib/steerholm")
+
+
+def system_folder() -> Path:
+    """Windows: the system install's folder, SYSTEM's and Administrators'
+    (the daemon may read it), holding the store, the logs and the environment
+    file."""
+    return Path(os.environ.get("PROGRAMDATA") or r"C:\ProgramData") / "Steerholm"
 
 
 def system_runtime() -> Path:
@@ -89,8 +111,10 @@ def system_runtime() -> Path:
 
 
 def system_logs() -> Path:
-    """The system install's logs on macOS, which no journal keeps: the
-    daemon's and the spawner's, each rotated by itself."""
+    """The system install's logs on macOS and Windows, which no journal keeps:
+    the daemon's and the spawner's, each rotated by itself."""
+    if sys.platform == "win32":
+        return system_folder() / "logs"
     return Path("/Library/Logs/Steerholm")
 
 

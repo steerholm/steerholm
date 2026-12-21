@@ -1,51 +1,57 @@
+# Removes Steerholm's system install: its services, its binaries and their
+# entry on the system PATH. Keeps the data (the store, the environment file and
+# the logs) and the steerholm group, unless -Purge. Run as an administrator.
+param([switch]$Purge)
 $ErrorActionPreference = "Stop"
 
-$TaskName = "Steerholm"
-$installDir = Join-Path $env:LOCALAPPDATA "steerholm\bin"
+$installDir = Join-Path $env:ProgramFiles "Steerholm"
+$systemFolder = Join-Path $env:ProgramData "Steerholm"
 
 function Info($msg) { Write-Host "[+] $msg" -ForegroundColor Green }
-function Warn($msg) { Write-Host "[!] $msg" -ForegroundColor Yellow }
 
-# ── 1. Stop and remove the autostart task ──────────────────────────
-
-$task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($task) {
-    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Info "Removed autostart task."
+$me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host "[x] Run it in PowerShell as an administrator." -ForegroundColor Red
+    exit 1
 }
 
-# Make sure the daemon process has exited before deleting its binary
-for ($i = 0; $i -lt 15; $i++) {
-    $proc = Get-Process -Name 'holm','holmd' -ErrorAction SilentlyContinue
-    if (-not $proc) { break }
-    Stop-Process -Name 'holm','holmd' -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 1
-}
-
-# ── 2. Remove binary ───────────────────────────────────────────────
-
-# Legacy service-binary directory from pre-task installs.
-$svcDir = Join-Path $env:LOCALAPPDATA "steerholm\svc"
-if (Test-Path $svcDir) { Remove-Item $svcDir -Recurse -Force -ErrorAction SilentlyContinue }
-
-if (Test-Path $installDir) {
-    Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path $installDir) {
-        Warn "Some files still locked. They will be removed on next reboot."
-    } else {
-        Info "Removed binary."
+# ── 1. The services: the daemon first, as it depends on the spawner ──
+foreach ($name in 'Steerholm', 'SteerholmSpawner') {
+    $service = Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction SilentlyContinue
+    if (-not $service) { continue }
+    if ($service.State -ne 'Stopped') { Stop-Service -Name $name -Force }
+    # Stopped, and its process gone: until then it holds holmd.exe.
+    if ($service.ProcessId) {
+        Wait-Process -Id $service.ProcessId -Timeout 30 -ErrorAction SilentlyContinue
     }
+    sc.exe delete $name | Out-Null
+    Info "Removed the $name service."
 }
 
-# ── 3. Remove from PATH ────────────────────────────────────────────
+# ── 2. The binaries and their PATH entry ───────────────────────────
+if (Test-Path $installDir) {
+    Remove-Item $installDir -Recurse -Force
+    Info "Removed $installDir."
+}
+$machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+$kept = ($machinePath -split ';') | Where-Object { $_ -and $_ -ne $installDir }
+if (($kept -join ';') -ne $machinePath) {
+    [Environment]::SetEnvironmentVariable("Path", ($kept -join ';'), "Machine")
+    Info "Removed $installDir from the system PATH."
+}
 
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($userPath -and $userPath -like "*$installDir*") {
-    $newPath = ($userPath -split ";" | Where-Object { $_ -ne $installDir }) -join ";"
-    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-    Info "Removed from PATH."
+# ── 3. The data and the group: kept unless -Purge ──────────────────
+if ($Purge) {
+    if (Test-Path $systemFolder) {
+        Remove-Item $systemFolder -Recurse -Force
+        Info "Removed $systemFolder."
+    }
+    if (Get-LocalGroup -Name steerholm -ErrorAction SilentlyContinue) {
+        Remove-LocalGroup -Name steerholm
+        Info "Removed the steerholm group."
+    }
+} elseif (Test-Path $systemFolder) {
+    Info "Kept the data in $systemFolder and the steerholm group. Remove them with: uninstall.ps1 -Purge"
 }
 
 Info "Uninstall complete."
-Info "Config files remain at $env:APPDATA\steerholm - delete manually if desired."

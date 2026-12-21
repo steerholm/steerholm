@@ -95,7 +95,7 @@ def test_each_release_moves_whole(version, tmp_path, store, person, monkeypatch)
         assert moved.without_key == ["coder", "reviewer"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX modes; Windows inherits the store's access list")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_the_moved_files_are_the_store_owners_alone(tmp_path, store, person):
     source, _ = _per_user(tmp_path, VERSIONS[-1])
     os.chmod(source / "config.json", 0o644)
@@ -108,7 +108,24 @@ def test_the_moved_files_are_the_store_owners_alone(tmp_path, store, person):
             assert stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode) == 0o600, name
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the store's access list is inherited")
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+def test_the_moved_files_are_the_daemons_and_the_administrators_alone(tmp_path, store, person):
+    # Each its own access list: a move keeps what a file inherited where it was
+    # made, which was staging's, the administrators' alone.
+    from steerholm import winacl
+    source, _ = _per_user(tmp_path, VERSIONS[-1])
+    person(source)
+    per_user_install.run(store)
+    want = sorted([winacl.SYSTEM, winacl.ADMINISTRATORS, config_mod.DAEMON_SID])
+    for folder, _, files in os.walk(store):
+        for path in [Path(folder)] + [Path(folder, name) for name in files]:
+            if path == store:
+                continue
+            assert winacl.is_protected(path), path
+            assert sorted(sid for sid, _ in winacl.grants_of(path)) == want, path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX owners")
 def test_a_folder_is_given_away_only_once_what_is_in_it_is(tmp_path, store, person, monkeypatch):
     # Until then it is root's: no name in it can be swapped for a link.
     source, _ = _per_user(tmp_path, VERSIONS[-1])

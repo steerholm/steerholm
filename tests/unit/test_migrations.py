@@ -274,7 +274,8 @@ def test_a_command_refuses_against_unmigrated_state(config_manager):
 
 
 @pytest.mark.parametrize("platform, where", [
-    ("win32", "daemon.log"),
+    pytest.param("win32", "daemon\\daemon.log",
+                 marks=pytest.mark.skipif(os.name != "nt", reason="pywin32")),
     ("linux", "sudo journalctl -u steerholm.service -u steerholm-spawner.service"),
     ("darwin", "daemon/daemon.log"),
 ])

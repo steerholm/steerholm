@@ -187,6 +187,7 @@ def test_the_privileged_spawners_limits(monkeypatch):
     monkeypatch.setattr(spawner_win, "own_identity", lambda: "S-1-5-18")    # as SYSTEM
     me = own_identity()
     for sid, message in (("S-1-5-18", "SYSTEM"), ("S-1-5-19", "SYSTEM"), (me, "daemon's own"),
+                         ("S-1-5-80-1-2-3-4-5", "service account"),
                          ("S-1-12-1-1111-2222-3333-4444", "Entra ID"),
                          ("S-1-5-32-544", "not a person's account"),
                          ("S-1-5-21-1-2-3-99999", "no account")):

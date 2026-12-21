@@ -89,6 +89,9 @@ def services():
     if sys.platform == "darwin":
         from . import machine_macos
         return machine_macos
+    if sys.platform == "win32":
+        from . import machine_windows
+        return machine_windows
     return None
 
 
@@ -142,9 +145,13 @@ def run(command: List[str]) -> None:
 
 
 def _person_name():
+    """The account that ran setup, as the OS's part takes it: a name, or on
+    Windows a SID."""
     person = per_user_install.invoking_person()
-    if person is None or os.name == "nt":
+    if person is None:
         return None
+    if os.name == "nt":
+        return person[0]
     import pwd
     return pwd.getpwuid(int(person[0][4:])).pw_name
 

@@ -394,7 +394,7 @@ class TestConfigPlatformDir:
         assert _cfg._get_config_dir() == Path("/Library/Application Support/Steerholm")
         monkeypatch.setattr(sys, "platform", "win32")
         monkeypatch.setenv("PROGRAMDATA", "/fake/programdata")
-        assert _cfg._get_config_dir() == Path("/fake/programdata") / "Steerholm"
+        assert _cfg._get_config_dir() == Path("/fake/programdata") / "Steerholm" / "state"
 
     def test_a_person_keeps_their_own_folder_and_the_override_wins(self, monkeypatch, tmp_path):
         monkeypatch.setattr(sys, "platform", "linux")
@@ -1022,7 +1022,8 @@ def test_a_retention_change_with_one_bad_value_changes_nothing(config_manager):
 
 def test_the_system_installs_daemon_is_known_by_its_account(monkeypatch, tmp_path):
     if os.name == "nt":
-        assert _cfg.is_steerholm_service("S-1-5-19")                 # LocalService
+        assert _cfg.is_steerholm_service(_cfg.service_sid("Steerholm"))  # NT SERVICE\Steerholm
+        assert not _cfg.is_steerholm_service("S-1-5-19")             # LocalService
         assert not _cfg.is_steerholm_service("S-1-5-18")
         assert not _cfg.is_steerholm_service("S-1-5-21-1-2-3-1001")
         return
@@ -1047,3 +1048,11 @@ def test_a_persons_first_uid_is_the_systems_own(monkeypatch, tmp_path):
     assert _cfg._first_user_uid() == 1000                            # no file: the usual
     monkeypatch.setattr(sys, "platform", "darwin")
     assert _cfg._first_user_uid() == 500
+
+
+def test_a_services_virtual_account_is_known_before_the_service_exists():
+    # Windows' own derivation: NT SERVICE\TrustedInstaller's well-known SID.
+    assert _cfg.service_sid("TrustedInstaller") == (
+        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+    assert _cfg.service_sid("trustedinstaller") == _cfg.service_sid("TrustedInstaller")
+    assert _cfg.DAEMON_SID == _cfg.service_sid("Steerholm")

@@ -712,68 +712,28 @@ def _run_windows_spawner(daemon_account: str) -> None:
         spawner.close()
 
 
-# Windows runs the daemon as a per-user logon Scheduled Task (the mirror of the
-# systemd --user unit on Linux and the LaunchAgent on macOS): it runs as the user
-# in their session, with no admin and no stored password.
-WIN_TASK_NAME = "Steerholm"
-
-
-def _daemon_up(host: str, port: int, timeout: float = 1.0) -> bool:
-    """True if a Steerholm daemon (not just any listener) answers on host:port.
-
-    Probes the unauthenticated /healthz endpoint and checks the service
-    signature, so a different process holding the port is not a false positive.
-    """
-    import json
-    import urllib.request
-    try:
-        with urllib.request.urlopen(f"http://{host}:{port}/healthz", timeout=timeout) as resp:
-            data = json.loads(resp.read() or b"{}")
-        return data.get("service") == "steerholm"
-    except Exception:
-        return False
-
-
 @app.command()
-def start():
+def start(
+    elevated: bool = typer.Option(False, "--elevated", hidden=True,
+                                  help="The service step alone, run elevated by holm itself"),
+):
     """Start the Steerholm daemon via the platform service manager."""
-    import subprocess
     import sys
 
-    if sys.platform in ("linux", "darwin"):
-        # The service manager returns once the service is started: whether the
-        # daemon came up is the daemon's to say.
-        if sys.platform == "linux":
-            _systemctl("start", "steerholm")
-        else:
-            _launchd("start")
-        _report_daemon()
-        return
-    if sys.platform == "win32":
-        import time
-        from .config import DEFAULT_HOST, DEFAULT_PORT
-        result = subprocess.run(
-            ["schtasks", "/Run", "/TN", WIN_TASK_NAME],
-            capture_output=True, text=True, env=child_env(),
-        )
-        if result.returncode != 0:
-            console.print(f"[bold red]Error:[/bold red] {escape(result.stderr.strip() or 'Failed to start daemon.')}")
-            raise typer.Exit(1)
-        # /Run only triggers the task; confirm the daemon actually came up.
-        for _ in range(20):
-            if _daemon_up(DEFAULT_HOST, DEFAULT_PORT):
-                break
-            time.sleep(0.5)
-        else:
-            console.print(
-                f"[yellow]Triggered the task, but nothing is listening on {DEFAULT_HOST}:{DEFAULT_PORT} yet. "
-                "On a headless session the daemon starts at your next logon.[/yellow]"
-            )
-            raise typer.Exit(1)
+    # The service manager returns once the service is started: whether the
+    # daemon came up is the daemon's to say.
+    if sys.platform == "linux":
+        _systemctl("start", "steerholm")
+    elif sys.platform == "darwin":
+        _launchd("start")
+    elif sys.platform == "win32":
+        _windows_service("start", elevated)
+        if elevated:
+            return
     else:
         console.print("[bold red]Unsupported platform.[/bold red]")
         raise typer.Exit(1)
-    console.print("[bold green]Daemon started.[/bold green]")
+    _report_daemon()
 
 
 def _systemctl(*args: str) -> None:
@@ -807,10 +767,66 @@ def _launchd(action: str) -> None:
         raise typer.Exit(code=1)
 
 
-@app.command()
-def stop():
-    """Stop the Steerholm daemon via the platform service manager."""
+def _windows_service(action: str, elevated: bool) -> None:
+    """The system install's services: as an administrator, asking for it with
+    a UAC prompt (as sudo) for this step alone, `holm <action> --elevated`,
+    whose output stays in its own window: what it ends with is said here."""
+    from . import machine_windows
+    from .machine import is_elevated
+    if not machine_windows.installed():
+        err_console.print("[bold red]Error:[/bold red] No system install of Steerholm here: "
+                          f"no {machine_windows.DAEMON_SERVICE} service.")
+        raise typer.Exit(code=1)
+    if not is_elevated():
+        code = _run_elevated([action, "--elevated"])
+        if code != 0:
+            err_console.print(f"[bold red]Error:[/bold red] The Steerholm services did not "
+                              f"{action}. See: {escape(machine_windows.LOG_HINT)}")
+            raise typer.Exit(code=1)
+        return
+    try:
+        getattr(machine_windows, action)()
+    except RuntimeError as e:
+        err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
+        raise typer.Exit(code=1)
+
+
+def _run_elevated(args) -> int:
+    """This holm with `args`, as an administrator: the UAC prompt, then its
+    exit code. Refused, or with no desktop to prompt on (SSH), it fails."""
     import subprocess
+    import pywintypes
+    import win32con
+    import win32event
+    import win32process
+    from win32com.shell import shell, shellcon
+    if getattr(sys, "frozen", False):
+        program, arguments = sys.executable, list(args)
+    else:
+        program, arguments = sys.executable, ["-m", "steerholm.main", *args]
+    try:
+        started = shell.ShellExecuteEx(fMask=shellcon.SEE_MASK_NOCLOSEPROCESS,
+                                       lpVerb="runas", lpFile=program,
+                                       lpParameters=subprocess.list2cmdline(arguments),
+                                       nShow=win32con.SW_HIDE)
+    except pywintypes.error:
+        err_console.print("[bold red]Error:[/bold red] This needs an administrator: run it "
+                          "from an elevated prompt.")
+        raise typer.Exit(code=1)
+    process = started["hProcess"]
+    try:
+        win32event.WaitForSingleObject(process, win32event.INFINITE)
+        return win32process.GetExitCodeProcess(process)
+    finally:
+        process.Close()
+
+
+@app.command()
+def stop(
+    elevated: bool = typer.Option(False, "--elevated", hidden=True,
+                                  help="The service step alone, run elevated by holm itself"),
+):
+    """Stop the Steerholm daemon via the platform service manager."""
     import sys
 
     if sys.platform == "linux":
@@ -818,33 +834,7 @@ def stop():
     elif sys.platform == "darwin":
         _launchd("stop")
     elif sys.platform == "win32":
-        import time
-        import getpass
-        from .config import DEFAULT_HOST, DEFAULT_PORT
-        # /End fails harmlessly when nothing is running; the port is the source of
-        # truth, so an already-stopped daemon is reported as stopped (exit 0).
-        subprocess.run(
-            ["schtasks", "/End", "/TN", WIN_TASK_NAME],
-            capture_output=True, text=True, env=child_env(),
-        )
-        # holmd.exe is a single-file build: a launcher, and the process it starts
-        # that actually serves the port. /End ends the launcher alone and left
-        # the daemon running. This user's holmd.exe processes, with everything
-        # they started (/T — the MCP servers), are the daemon.
-        subprocess.run(
-            ["taskkill", "/F", "/T", "/FI", f"USERNAME eq {getpass.getuser()}",
-             "/IM", "holmd.exe"],
-            capture_output=True, text=True, env=child_env(),
-        )
-        for _ in range(10):
-            if not _daemon_up(DEFAULT_HOST, DEFAULT_PORT):
-                break
-            time.sleep(0.5)
-        else:
-            console.print(
-                f"[bold red]Error:[/bold red] Daemon is still listening on {DEFAULT_HOST}:{DEFAULT_PORT}."
-            )
-            raise typer.Exit(1)
+        _windows_service("stop", elevated)
     else:
         console.print("[bold red]Unsupported platform.[/bold red]")
         raise typer.Exit(1)
@@ -853,10 +843,13 @@ def stop():
 
 def _service_state() -> str:
     """The daemon's service as its manager tells it: running, restarting (it
-    ended, and is started again), failed, or stopped. Linux and macOS."""
+    ended, and is started again), failed, or stopped."""
     if sys.platform == "darwin":
         from . import machine_macos
         return machine_macos.state()
+    if sys.platform == "win32":
+        from . import machine_windows
+        return machine_windows.state()
     import subprocess
     result = subprocess.run(["systemctl", "is-active", "steerholm"],
                             capture_output=True, text=True, env=child_env())
@@ -890,14 +883,7 @@ def status():
     # It did not answer: what the service manager says of it, the same on
     # every OS, with the LSB status codes (0 running, 1 failed, 3 not running,
     # 4 unknown).
-    if sys.platform == "win32":
-        # Check the daemon directly (locale-proof, unlike parsing schtasks text).
-        from .config import DEFAULT_HOST, DEFAULT_PORT
-        if _daemon_up(DEFAULT_HOST, DEFAULT_PORT):
-            console.print("[bold green]Daemon is running.[/bold green]")
-            return
-        state = "stopped"
-    elif sys.platform in ("linux", "darwin"):
+    if sys.platform in ("linux", "darwin", "win32"):
         state = _service_state()
     else:
         console.print("[bold red]Unsupported platform.[/bold red]")

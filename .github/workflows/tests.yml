@@ -249,7 +249,7 @@ jobs:
           ARCHIVE: ${{ github.workspace }}\steerholm-${{ matrix.platform }}.${{ matrix.ext }}
           OSNAME: ${{ matrix.osname }}
           PLATFORM: ${{ matrix.platform }}
-        run: pwsh tests/ci/e2e_installed.ps1
+        run: pwsh tests/ci/e2e_system.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -272,6 +272,7 @@ jobs:
         os:
           - { runner: ubuntu-latest, osname: Linux, platform: linux-x64 }
           - { runner: macos-latest,  osname: macOS, platform: darwin-arm64 }
+          - { runner: windows-latest, osname: Windows, platform: windows-x64 }
     name: upgrade (${{ matrix.os.osname }}, ${{ matrix.version }}, ${{ matrix.route }})
     runs-on: ${{ matrix.os.runner }}
     steps:
@@ -285,6 +286,7 @@ jobs:
         with:
           name: steerholm-${{ matrix.os.platform }}
       - name: Upgrade from ${{ matrix.version }} via ${{ matrix.route }}
+        if: runner.os != 'Windows'
         env:
           VERSION: ${{ matrix.version }}
           ROUTE: ${{ matrix.route }}
@@ -292,6 +294,16 @@ jobs:
           OSNAME: ${{ matrix.os.osname }}
           PLATFORM: ${{ matrix.os.platform }}
         run: bash tests/ci/upgrade.sh
+      - name: Upgrade from ${{ matrix.version }} via ${{ matrix.route }} (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ matrix.version }}
+          ROUTE: ${{ matrix.route }}
+          ARCHIVE: ${{ github.workspace }}\steerholm-${{ matrix.os.platform }}.zip
+          OSNAME: ${{ matrix.os.osname }}
+          PLATFORM: ${{ matrix.os.platform }}
+        run: pwsh tests/ci/upgrade.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

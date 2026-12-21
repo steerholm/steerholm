@@ -11,7 +11,8 @@ daemon's account on its own named pipe, and keeps one connection per server.
   its own pending read. The daemon connects to both, then the server is
   started with its stdin and stdout on the spawner's ends — so it never reads
   before the daemon is there — with no window, in a job object that ends
-  everything in it when the job is closed.
+  everything in it when the job is closed. Its stderr is read into the
+  spawner's log, a line at a time.
 - When the connection closes (the daemon stopped the server, or is gone), the
   server gets STOP_GRACE to exit, then its job ends it and what it started.
   If the spawner itself ends, Windows closes its jobs and so ends every server.
@@ -27,6 +28,7 @@ no S4U logon and are refused.
 import asyncio
 import json
 import logging
+import os
 import secrets
 import shutil
 import subprocess
@@ -50,7 +52,8 @@ from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS
 from pydantic import BaseModel, Field
 
 from .admin import _pipe_peer_sid, is_system_account, own_identity
-from .spawner import REQUEST_TIMEOUT, STOP_GRACE, SpawnerError, _LINE_LIMIT, owner_refusal
+from .spawner import (REQUEST_TIMEOUT, STOP_GRACE, SpawnerError, _LINE_LIMIT, _STDERR_LINE,
+                      owner_refusal)
 from .winlogon import enable_privileges, s4u_token
 from .winpipe import (PipeServer, connect as _connect, create as _create, message as _message,
                       open_pipe as _open, wait_until_closed as _wait_until_closed)
@@ -61,7 +64,6 @@ logger = logging.getLogger("steerholm.spawner")
 DEFAULT_PIPE = r"\\.\pipe\steerholm-spawner"
 _SERVER_PIPE = r"\\.\pipe\steerholm-server-"
 _SYSTEM = "S-1-5-18"
-_STD_ERROR_HANDLE = -12
 # Only one start at a time makes its pipe end inheritable, so no other start's
 # handle leaks into a server.
 _inherit = threading.Lock()
@@ -225,7 +227,9 @@ class WindowsSpawner:
 def _start(logon: Logon, command: List[str], env: Dict[str, str], stdin, stdout):
     executable = shutil.which(command[0], path=env.get("PATH")) or command[0]
     command_line = subprocess.list2cmdline([executable, *command[1:]])
-    errors, opened = _stderr()
+    # The server's stderr, read into the spawner's log: a pipe whose reading
+    # end stays here.
+    reading, errors = win32pipe.CreatePipe(None, 0)
     startup = win32process.STARTUPINFO()
     startup.dwFlags = win32con.STARTF_USESTDHANDLES
     startup.hStdInput, startup.hStdOutput, startup.hStdError = stdin, stdout, errors
@@ -246,12 +250,14 @@ def _start(logon: Logon, command: List[str], env: Dict[str, str], stdin, stdout)
                 env, logon.home, startup)
         except BaseException:
             job.Close()
+            reading.Close()
             raise
         finally:
             for handle in handles:
                 win32api.SetHandleInformation(handle, win32con.HANDLE_FLAG_INHERIT, 0)
-            if opened:
-                errors.Close()
+            errors.Close()                  # the server holds its own copy
+    threading.Thread(target=_log_stderr, args=(reading, os.path.basename(executable), pid),
+                     daemon=True).start()
     try:
         win32job.AssignProcessToJobObject(job, process)
         win32process.ResumeThread(thread)
@@ -275,17 +281,31 @@ def _stop(job, process) -> None:
         job.Close()             # kill-on-close: whatever it started is ended too
 
 
-def _stderr():
-    """Where a server's own messages go: the spawner's log, else nowhere.
-    (handle, whether it was opened here and so is to be closed)."""
+def _log_stderr(reading, name: str, pid: int) -> None:
+    """A server's stderr, a line at a time, until every process holding its
+    end has ended. A line is cut at _STDERR_LINE, as on Unix."""
+    buffered = b""
     try:
-        handle = win32api.GetStdHandle(_STD_ERROR_HANDLE)
-        if handle and int(handle) != -1:
-            return handle, False
-    except pywintypes.error:
-        pass
-    return win32file.CreateFile("NUL", win32file.GENERIC_WRITE, 0, None,
-                                win32file.OPEN_EXISTING, 0, None), True
+        while True:
+            try:
+                _, chunk = win32file.ReadFile(reading, _STDERR_LINE)
+            except pywintypes.error:
+                break                       # broken pipe: no writer left
+            buffered += chunk
+            while b"\n" in buffered or len(buffered) >= _STDERR_LINE:
+                line, newline, rest = buffered.partition(b"\n")
+                if not newline:
+                    line, rest = buffered[:_STDERR_LINE], buffered[_STDERR_LINE:]
+                buffered = rest
+                _log_line(name, pid, line)
+        if buffered:
+            _log_line(name, pid, buffered)
+    finally:
+        reading.Close()
+
+
+def _log_line(name: str, pid: int, line: bytes) -> None:
+    logger.info("[%s %d] %s", name, pid, line.decode(errors="replace").rstrip())
 
 
 def _pipe_security(daemon_sid: str):
