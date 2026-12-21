@@ -539,6 +539,7 @@ def test_start_by_someone_the_os_keeps_out_asks_the_service(monkeypatch, state, 
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
     monkeypatch.setattr(m, "_service_state", lambda: state)
+    monkeypatch.setattr("time.sleep", lambda s: None)
 
     def refused(op):
         raise m.admin.NotAllowed(m.admin.JOINED_AFTER_SIGN_IN)
@@ -546,6 +547,24 @@ def test_start_by_someone_the_os_keeps_out_asks_the_service(monkeypatch, state, 
     result = runner.invoke(app, ["start"])
     assert result.exit_code == code and said in result.output
     assert "Steerholm is running" not in result.output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="geteuid")
+def test_start_kept_out_by_the_os_waits_to_see_a_daemon_that_ended(monkeypatch):
+    # systemd says active for a moment before a daemon that exited at once
+    # (its port held) shows as restarting.
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    monkeypatch.setattr("subprocess.run", MagicMock(return_value=MagicMock(returncode=0)))
+    states = iter(["running", "running", "restarting"])
+    monkeypatch.setattr(m, "_service_state", lambda: next(states))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    def refused(op):
+        raise m.admin.NotAllowed(m.admin.JOINED_AFTER_SIGN_IN)
+    monkeypatch.setattr(m.admin, "request", refused)
+    result = runner.invoke(app, ["start"])
+    assert result.exit_code == 1 and "did not start" in result.output
 
 
 @pytest.mark.skipif(os.name == "nt", reason="geteuid")

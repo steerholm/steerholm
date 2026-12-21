@@ -612,12 +612,17 @@ def _report_daemon() -> None:
             return
         except admin.NotAllowed as e:
             # The OS kept this session out before the daemon was reached: its
-            # service manager tells what it can.
-            if _service_state() in ("restarting", "failed"):
-                break
-            err_console.print(f"[yellow]The daemon was started, but this session cannot "
-                              f"check it:[/yellow] {escape(str(e))}")
-            raise typer.Exit(code=4)        # LSB: status unknown, as `holm status`
+            # service manager tells what it can. A daemon that ends at once
+            # shows as restarting within moments of its start.
+            for _ in range(6):
+                if _service_state() in ("restarting", "failed"):
+                    break
+                time.sleep(0.5)
+            else:
+                err_console.print(f"[yellow]The daemon was started, but this session cannot "
+                                  f"check it:[/yellow] {escape(str(e))}")
+                raise typer.Exit(code=4)    # LSB: status unknown, as `holm status`
+            break
         except admin.AdminError as e:
             # It answered, and keeps this caller out by its own check: it runs.
             if str(e) == admin.NOT_ALLOWED:

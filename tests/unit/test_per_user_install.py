@@ -121,8 +121,12 @@ def test_a_folder_is_given_away_only_once_what_is_in_it_is(tmp_path, store, pers
         given.append(("file", os.fstat(dir_fd).st_ino))
         chown(path, uid, gid, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
+    staged = store / per_user_install.STAGING
+    inodes = {}
+
     def by_descriptor(fd, uid, gid):
         given.append(("folder", os.fstat(fd).st_ino))
+        inodes.update(staged=os.stat(staged).st_ino, policies=os.stat(staged / "policies").st_ino)
         fchown(fd, uid, gid)
 
     monkeypatch.setattr(os, "chown", by_name)
@@ -133,7 +137,9 @@ def test_a_folder_is_given_away_only_once_what_is_in_it_is(tmp_path, store, pers
     for i, (kind, inode) in enumerate(given):
         if kind == "file":
             assert ("folder", inode) in given[i + 1:], "a folder was given away before its files"
-    assert given[-1][0] == "folder"                                 # the staging folder, last
+    # Deepest first: policies before the staging folder, which is last.
+    assert given.index(("folder", inodes["policies"])) < given.index(("folder", inodes["staged"]))
+    assert given[-1] == ("folder", inodes["staged"])
 
 
 def test_the_audit_log_moves_and_the_per_user_files_do_not(tmp_path, store, person):
