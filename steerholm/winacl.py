@@ -20,6 +20,8 @@ SYSTEM = "S-1-5-18"
 ADMINISTRATORS = "S-1-5-32-544"
 FULL = con.FILE_ALL_ACCESS
 READ = con.FILE_GENERIC_READ | con.FILE_GENERIC_EXECUTE
+# winnt.h; ntsecuritycon has SE_DACL_PRESENT but not this.
+SE_DACL_PROTECTED = 0x1000
 
 Grants = Sequence[Tuple[str, int]]
 ADMINS: Grants = ((SYSTEM, FULL), (ADMINISTRATORS, FULL))
@@ -34,7 +36,7 @@ def descriptor(grants: Grants, folder: bool):
                                   win32security.ConvertStringSidToSid(sid))
     sd = win32security.SECURITY_DESCRIPTOR()
     sd.SetSecurityDescriptorDacl(1, acl, 0)
-    sd.SetSecurityDescriptorControl(con.SE_DACL_PROTECTED, con.SE_DACL_PROTECTED)
+    sd.SetSecurityDescriptorControl(SE_DACL_PROTECTED, SE_DACL_PROTECTED)
     return sd
 
 
@@ -67,4 +69,4 @@ def grants_of(path: Path) -> List[Tuple[str, int]]:
 def is_protected(path: Path) -> bool:
     sd = win32security.GetFileSecurity(str(path), win32security.DACL_SECURITY_INFORMATION)
     control, _ = sd.GetSecurityDescriptorControl()
-    return bool(control & con.SE_DACL_PROTECTED)
+    return bool(control & SE_DACL_PROTECTED)
