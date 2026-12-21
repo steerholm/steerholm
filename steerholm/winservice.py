@@ -44,7 +44,18 @@ def read_environment(path: Path) -> None:
         os.environ[key.strip()] = value.strip()
 
 
-class DaemonService(win32serviceutil.ServiceFramework):
+class _Service(win32serviceutil.ServiceFramework):
+    """Stopped at shutdown as when asked to stop: as systemd and launchd stop
+    theirs, the daemon closing its servers rather than having them killed."""
+
+    def GetAcceptedControls(self):
+        return super().GetAcceptedControls() | win32service.SERVICE_ACCEPT_SHUTDOWN
+
+    def SvcShutdown(self):
+        self.SvcStop()
+
+
+class DaemonService(_Service):
     _svc_name_ = DAEMON_SERVICE
     _svc_display_name_ = "Steerholm"
 
@@ -77,7 +88,7 @@ class DaemonService(win32serviceutil.ServiceFramework):
         self._loop.call_soon_threadsafe(self._main.cancel)
 
 
-class SpawnerService(win32serviceutil.ServiceFramework):
+class SpawnerService(_Service):
     _svc_name_ = "SteerholmSpawner"
     _svc_display_name_ = "Steerholm spawner"
 

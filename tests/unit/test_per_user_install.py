@@ -122,6 +122,7 @@ def test_the_moved_files_are_the_daemons_and_the_administrators_alone(tmp_path, 
             if path == store:
                 continue
             assert winacl.is_protected(path), path
+            assert winacl.owner_of(path) == winacl.ADMINISTRATORS, path
             assert sorted(sid for sid, _ in winacl.grants_of(path)) == want, path
 
 
@@ -272,13 +273,29 @@ class TestInvokingPersonUnix:
 
 @pytest.mark.skipif(os.name != "nt", reason="the elevated session")
 class TestInvokingPersonWindows:
-    def test_the_elevated_sessions_own_account(self, monkeypatch, tmp_path):
+    def test_the_account_signed_in_to_the_session(self, monkeypatch):
+        # Elevated with an administrator's password, the process is theirs:
+        # the person is the session's.
         from steerholm import admin
-        monkeypatch.setenv("APPDATA", str(tmp_path))
-        assert per_user_install.invoking_person() == (admin.own_identity(), tmp_path / "steerholm")
+        me = admin.own_identity()
+        monkeypatch.setattr(admin, "own_identity", lambda: "S-1-5-21-1-2-3-500")
+        monkeypatch.setattr(per_user_install, "_session_person", lambda: me)
+        assert per_user_install.invoking_person() == (
+            me, per_user_install.profile(me) / "AppData" / "Roaming" / "steerholm")
+
+    def test_with_no_one_signed_in_the_process_own_account(self, monkeypatch):
+        from steerholm import admin
+        monkeypatch.setattr(per_user_install, "_session_person", lambda: None)
+        me = admin.own_identity()
+        assert per_user_install.invoking_person()[0] == me
+
+    def test_the_profile_is_the_machines_record(self):
+        from steerholm import admin
+        assert per_user_install.profile(admin.own_identity()) == Path.home()
 
     def test_system_is_no_person(self, monkeypatch):
         from steerholm import admin
+        monkeypatch.setattr(per_user_install, "_session_person", lambda: None)
         monkeypatch.setattr(admin, "own_identity", lambda: "S-1-5-18")
         assert per_user_install.invoking_person() is None
 

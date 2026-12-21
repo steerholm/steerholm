@@ -10,6 +10,7 @@ What SYSTEM or an administrator writes is never in a folder the daemon's
 account can write (as on macOS): the system folder and the logs folder are
 theirs, the store and the daemon's logs folder the daemon's.
 """
+import os
 import time
 from pathlib import Path
 from typing import Optional
@@ -46,10 +47,12 @@ _ENVIRONMENT_TEMPLATE = """\
 
 _ERROR_SERVICE_DOES_NOT_EXIST = 1060
 _ERROR_SERVICE_NOT_ACTIVE = 1062
+_ERROR_SERVICE_CANNOT_ACCEPT_CTRL = 1061
 _ERROR_SERVICE_ALREADY_RUNNING = 1056
 _ERROR_ALIAS_EXISTS = 1379
 _NERR_GROUP_EXISTS = 2223
 _STOP_WAIT = 30                         # seconds; as launchd gives a job 20
+_RESTART_DELAY = 5                      # seconds, after a failure
 
 
 def _layout():
@@ -87,9 +90,14 @@ def apply(person: Optional[str]) -> bool:
     if joined:
         win32net.NetLocalGroupAddMembers(None, GROUP, 0,
                                          [{"sid": win32security.ConvertStringSidToSid(person)}])
+    # What is there already is the administrators', the system's or the
+    # daemon's: anyone may make a folder in %ProgramData%, and its maker owns
+    # it and what they put in it, whatever access list it gets.
+    if os.path.lexists(system_folder()):
+        winacl.refuse_foreign(system_folder(), (winacl.SYSTEM, winacl.ADMINISTRATORS, DAEMON_SID))
     for folder, grants in _layout():
-        if not folder.is_dir():
-            folder.mkdir()
+        if not os.path.lexists(folder):
+            winacl.make_folder(folder, grants)      # with its list from the start
         winacl.give(folder, grants, folder=True)
     if not ENVIRONMENT.exists():
         # The system folder's entries: administrators write it, the daemon reads.
@@ -128,7 +136,7 @@ def _define(scm, name, display, command, account, depends, description) -> None:
         # it reports itself counts too, not only a crash.
         win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_FAILURE_ACTIONS, {
             "ResetPeriod": 24 * 3600, "RebootMsg": None, "Command": None,
-            "Actions": [(win32service.SC_ACTION_RESTART, 5000)] * 3})
+            "Actions": [(win32service.SC_ACTION_RESTART, _RESTART_DELAY * 1000)] * 3})
         win32service.ChangeServiceConfig2(handle, win32service.SERVICE_CONFIG_FAILURE_ACTIONS_FLAG,
                                           True)
     finally:
@@ -154,30 +162,75 @@ def _said(action):
 def stop() -> None:
     """Both services stopped, and their processes gone: until then they hold
     the binary, which an update replaces. The daemon first, as it depends on
-    the spawner."""
-    for name in (DAEMON_SERVICE, SPAWNER_SERVICE):
+    the spawner.
+
+    One that failed is stopped already, but to be started again in a moment
+    (its recovery actions), as systemd's stop cancels: while stopping, the
+    services are disabled, so that start is refused, and enabled again once
+    it is due."""
+    restarting = False
+    _set_start(win32service.SERVICE_DISABLED)
+    try:
+        for name in (DAEMON_SERVICE, SPAWNER_SERVICE):
+            status = _status(name)
+            if status is None:
+                continue
+            if status["CurrentState"] == win32service.SERVICE_STOPPED:
+                restarting = restarting or _restarting(status)
+                continue
+            process = _open_process(status["ProcessId"])
+            try:
+                _stop(name)
+                if process and win32event.WaitForSingleObject(
+                        process, _STOP_WAIT * 1000) == win32con.WAIT_TIMEOUT:
+                    raise RuntimeError(f"The {name} service's process did not end.")
+            finally:
+                if process:
+                    process.Close()
+        if restarting:
+            time.sleep(_RESTART_DELAY + 1)
+    finally:
+        _set_start(win32service.SERVICE_AUTO_START)
+
+
+def _stop(name: str) -> None:
+    """Asked to stop until it is stopped: one starting or stopping cannot be
+    asked (1061) until it is running or stopped."""
+    deadline = time.monotonic() + _STOP_WAIT
+    while True:
         status = _status(name)
         if status is None or status["CurrentState"] == win32service.SERVICE_STOPPED:
-            continue
-        process = _open_process(status["ProcessId"])
-        try:
+            return
+        if status["CurrentState"] == win32service.SERVICE_RUNNING:
             try:
                 _control(name, win32service.SERVICE_CONTROL_STOP)
             except pywintypes.error as e:
-                if e.winerror != _ERROR_SERVICE_NOT_ACTIVE:
+                if e.winerror not in (_ERROR_SERVICE_NOT_ACTIVE, _ERROR_SERVICE_CANNOT_ACCEPT_CTRL):
                     raise
-            deadline = time.monotonic() + _STOP_WAIT
-            while (_status(name) or {}).get("CurrentState", win32service.SERVICE_STOPPED) \
-                    != win32service.SERVICE_STOPPED:
-                if time.monotonic() > deadline:
-                    raise RuntimeError(f"The {name} service did not stop.")
-                time.sleep(0.1)
-            if process and win32event.WaitForSingleObject(
-                    process, _STOP_WAIT * 1000) == win32con.WAIT_TIMEOUT:
-                raise RuntimeError(f"The {name} service's process did not end.")
-        finally:
-            if process:
-                process.Close()
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"The {name} service did not stop.")
+        time.sleep(0.1)
+
+
+def _set_start(start: int) -> None:
+    """How each service is started (automatically, or not at all)."""
+    no_change = win32service.SERVICE_NO_CHANGE
+    scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+    try:
+        for name in (DAEMON_SERVICE, SPAWNER_SERVICE):
+            try:
+                handle = win32service.OpenService(scm, name, win32service.SERVICE_CHANGE_CONFIG)
+            except pywintypes.error as e:
+                if e.winerror == _ERROR_SERVICE_DOES_NOT_EXIST:
+                    continue
+                raise
+            try:
+                win32service.ChangeServiceConfig(handle, no_change, start, no_change,
+                                                 None, None, 0, None, None, None, None)
+            finally:
+                win32service.CloseServiceHandle(handle)
+    finally:
+        win32service.CloseServiceHandle(scm)
 
 
 @_said
@@ -208,9 +261,16 @@ def state() -> str:
     if current in (win32service.SERVICE_RUNNING, win32service.SERVICE_START_PENDING,
                    win32service.SERVICE_CONTINUE_PENDING):
         return "running"
-    if current == win32service.SERVICE_STOPPED and status["Win32ExitCode"] not in (0, 1077):
-        return "restarting"                         # 1077: never started since boot
+    if _restarting(status):
+        return "restarting"
     return "stopped"
+
+
+def _restarting(status: dict) -> bool:
+    """Stopped by a failure: its recovery actions start it again. 1077: not
+    started since boot."""
+    return (status["CurrentState"] == win32service.SERVICE_STOPPED
+            and status["Win32ExitCode"] not in (0, 1077))
 
 
 def _status(name: str) -> Optional[dict]:

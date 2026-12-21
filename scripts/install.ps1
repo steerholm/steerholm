@@ -40,7 +40,9 @@ function Install-Binary($src, $name) {
     $dest = Join-Path $installDir $name
     if (Test-Path $dest) {
         Remove-Item "$dest.old" -Force -ErrorAction SilentlyContinue
-        Move-Item $dest "$dest.old" -Force
+        # An .old still in use (a holm left running from an earlier update)
+        # stays: then the copy fails only if this one is in use too.
+        try { Move-Item $dest "$dest.old" -Force -ErrorAction Stop } catch {}
     }
     Copy-Item $src $dest -Force
 }

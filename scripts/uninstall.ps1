@@ -8,6 +8,8 @@ $installDir = Join-Path $env:ProgramFiles "Steerholm"
 $systemFolder = Join-Path $env:ProgramData "Steerholm"
 
 function Info($msg) { Write-Host "[+] $msg" -ForegroundColor Green }
+function Warn($msg) { Write-Host "[!] $msg" -ForegroundColor Yellow }
+function Fail($msg) { Write-Host "[x] $msg" -ForegroundColor Red; exit 1 }
 
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -31,12 +33,16 @@ foreach ($name in 'Steerholm', 'SteerholmSpawner') {
 # process, a holm still open) holds its files.
 $running = { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$installDir\", 'OrdinalIgnoreCase') } }
 for ($i = 0; $i -lt 30 -and (& $running); $i++) { Start-Sleep -Seconds 1 }
-foreach ($p in & $running) { Write-Host "[!] Still running from ${installDir}: $($p.Name) ($($p.Id))" }
+foreach ($p in & $running) { Warn "Still running from ${installDir}: $($p.Name) ($($p.Id))" }
 
 # ── 2. The binaries and their PATH entry ───────────────────────────
 if (Test-Path $installDir) {
-    Remove-Item $installDir -Recurse -Force
-    Info "Removed $installDir."
+    Remove-Item $installDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $installDir) {
+        Warn "Some files in $installDir are in use: remove it once they are closed."
+    } else {
+        Info "Removed $installDir."
+    }
 }
 $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
 $kept = ($machinePath -split ';') | Where-Object { $_ -and $_ -ne $installDir }
@@ -48,7 +54,11 @@ if (($kept -join ';') -ne $machinePath) {
 # ── 3. The data and the group: kept unless -Purge ──────────────────
 if ($Purge) {
     if (Test-Path $systemFolder) {
-        Remove-Item $systemFolder -Recurse -Force
+        # rmdir removes a junction or link in it, the daemon's to make in its
+        # folders, without following it: Windows PowerShell's Remove-Item
+        # may empty what it points to.
+        cmd /c rmdir /s /q "$systemFolder"
+        if (Test-Path $systemFolder) { Fail "$systemFolder was not removed." }
         Info "Removed $systemFolder."
     }
     if (Get-LocalGroup -Name steerholm -ErrorAction SilentlyContinue) {

@@ -9,6 +9,8 @@ in it later.
 Only ever used on names in a folder the daemon's account cannot write, so
 that a name cannot be swapped for a link between the check and the change.
 """
+import os
+import stat
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
@@ -35,15 +37,18 @@ def descriptor(grants: Grants, folder: bool):
         acl.AddAccessAllowedAceEx(win32security.ACL_REVISION_DS, flags, access,
                                   win32security.ConvertStringSidToSid(sid))
     sd = win32security.SECURITY_DESCRIPTOR()
+    # Owned by the administrators: an owner may always rewrite the list.
+    sd.SetSecurityDescriptorOwner(win32security.ConvertStringSidToSid(ADMINISTRATORS), 0)
     sd.SetSecurityDescriptorDacl(1, acl, 0)
     sd.SetSecurityDescriptorControl(SE_DACL_PROTECTED, SE_DACL_PROTECTED)
     return sd
 
 
 def give(path: Path, grants: Grants, folder: bool) -> None:
-    """Replace the access list of `path`, and of nothing under it."""
-    win32security.SetFileSecurity(str(path), win32security.DACL_SECURITY_INFORMATION,
-                                  descriptor(grants, folder))
+    """Replace the owner and access list of `path`, and of nothing under it."""
+    win32security.SetFileSecurity(
+        str(path), win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION,
+        descriptor(grants, folder))
 
 
 def make_folder(path: Path, grants: Grants) -> None:
@@ -70,3 +75,30 @@ def is_protected(path: Path) -> bool:
     sd = win32security.GetFileSecurity(str(path), win32security.DACL_SECURITY_INFORMATION)
     control, _ = sd.GetSecurityDescriptorControl()
     return bool(control & SE_DACL_PROTECTED)
+
+
+def owner_of(path: Path) -> str:
+    sd = win32security.GetFileSecurity(str(path), win32security.OWNER_SECURITY_INFORMATION)
+    return win32security.ConvertSidToStringSid(sd.GetSecurityDescriptorOwner())
+
+
+def refuse_foreign(root: Path, owners: Sequence[str]) -> None:
+    """Raise if anything at or under `root` is a link (a junction, a symbolic
+    link) or is owned by an account not in `owners`: someone else's, made
+    there before the access lists were set. Not followed into a link."""
+    def check(path: Path, attributes: int) -> None:
+        if attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise RuntimeError(f"{path} is a link. Remove it, then run this again.")
+        owner = owner_of(path)
+        if owner not in owners:
+            raise RuntimeError(f"{path} is owned by {owner}, not by the administrators. "
+                               "Remove it, then run this again.")
+
+    check(root, os.lstat(root).st_file_attributes)
+    folders = [root]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                check(Path(entry.path), entry.stat(follow_symlinks=False).st_file_attributes)
+                if entry.is_dir(follow_symlinks=False):
+                    folders.append(Path(entry.path))

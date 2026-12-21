@@ -643,7 +643,7 @@ def test_without_a_system_install_darwin_it_fails_before_sudo(monkeypatch, comma
 
 
 @pytest.fixture
-def windows(monkeypatch):
+def windows(monkeypatch, tmp_path):
     """The Windows services, stood in for: what was asked of them, and whether
     this holm runs elevated."""
     import types
@@ -659,6 +659,7 @@ def windows(monkeypatch):
     monkeypatch.setattr("sys.platform", "win32")
     monkeypatch.setattr(machine, "is_elevated", lambda: True)
     monkeypatch.setattr(m.admin, "request", lambda op, **a: {})
+    monkeypatch.setattr("steerholm.config.system_logs", lambda: tmp_path)
     return services, done
 
 
@@ -696,6 +697,28 @@ def test_start_win32_refused_elevation_or_failed_says_so(windows, monkeypatch):
     monkeypatch.setattr(m, "_run_elevated", lambda args: 1)
     result = runner.invoke(app, ["start"])
     assert result.exit_code == 1 and "did not start" in result.output
+
+
+def test_start_win32_says_what_the_elevated_step_failed_with(windows, monkeypatch):
+    # The elevated holm's window is hidden: what it failed with comes back
+    # through the logs folder.
+    from steerholm import machine
+    services, done = windows
+
+    def elevated(args):
+        def refused():
+            raise RuntimeError("The Steerholm service did not start: disabled")
+        services.start = refused
+        monkeypatch.setattr(machine, "is_elevated", lambda: True)
+        code = runner.invoke(app, args).exit_code
+        monkeypatch.setattr(machine, "is_elevated", lambda: False)
+        return code
+
+    monkeypatch.setattr(machine, "is_elevated", lambda: False)
+    monkeypatch.setattr(m, "_run_elevated", elevated)
+    result = runner.invoke(app, ["start"])
+    assert result.exit_code == 1
+    assert "did not start: The Steerholm service did not start: disabled" in " ".join(result.output.split())
 
 
 def test_start_win32_without_the_system_install_says_so(windows):

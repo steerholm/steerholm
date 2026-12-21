@@ -769,10 +769,13 @@ def _launchd(action: str) -> None:
 
 def _windows_service(action: str, elevated: bool) -> None:
     """The system install's services: as an administrator, asking for it with
-    a UAC prompt (as sudo) for this step alone, `holm <action> --elevated`,
-    whose output stays in its own window: what it ends with is said here."""
+    a UAC prompt (as sudo) for this step alone, `holm <action> --elevated`.
+    Its window is hidden: what it failed with is left in the logs folder
+    (administrators write it, the steerholm group reads it) and said here."""
     from . import machine_windows
+    from .config import system_logs
     from .machine import is_elevated
+    said = system_logs() / "holm.log"
     if not machine_windows.installed():
         err_console.print("[bold red]Error:[/bold red] No system install of Steerholm here: "
                           f"no {machine_windows.DAEMON_SERVICE} service.")
@@ -780,15 +783,31 @@ def _windows_service(action: str, elevated: bool) -> None:
     if not is_elevated():
         code = _run_elevated([action, "--elevated"])
         if code != 0:
+            try:
+                why = said.read_text(encoding="utf-8").strip()
+            except OSError:
+                why = ""
             err_console.print(f"[bold red]Error:[/bold red] The Steerholm services did not "
-                              f"{action}. See: {escape(machine_windows.LOG_HINT)}")
+                              f"{action}{': ' + escape(why) if why else '.'} "
+                              f"See: {escape(machine_windows.LOG_HINT)}")
             raise typer.Exit(code=1)
         return
     try:
         getattr(machine_windows, action)()
     except RuntimeError as e:
         err_console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
+        if elevated:
+            _leave(said, str(e))
         raise typer.Exit(code=1)
+    if elevated:
+        _leave(said, "")
+
+
+def _leave(path: Path, text: str) -> None:
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _run_elevated(args) -> int:

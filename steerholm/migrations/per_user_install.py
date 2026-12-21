@@ -98,10 +98,14 @@ def invoking_person() -> Optional[Tuple[str, Path]]:
     when no person did (a root shell, `su`, configuration management)."""
     from ..admin import is_system_account, own_identity
     if os.name == "nt":
-        me = own_identity()
+        # The session's: elevated with an administrator's password (UAC over
+        # the shoulder), this process is that administrator's, the session
+        # still the person's. A session no one signed in to (a service's,
+        # SSH's): this process's own account.
+        me = _session_person() or own_identity()
         if is_system_account(me):
             return None
-        return me, Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "steerholm"
+        return me, profile(me) / "AppData" / "Roaming" / "steerholm"
     import pwd
     uid = os.environ.get("SUDO_UID", "")
     if not uid.isdigit() or int(uid) == 0:
@@ -111,6 +115,28 @@ def invoking_person() -> Optional[Tuple[str, Path]]:
     except KeyError:
         return None
     return f"uid:{uid}", Path(home) / ".steerholm"
+
+
+def _session_person() -> Optional[str]:
+    """Windows: the SID of the account signed in to this process's session."""
+    import win32security
+    import win32ts
+    session = win32ts.ProcessIdToSessionId(os.getpid())
+    query = lambda what: win32ts.WTSQuerySessionInformation(
+        win32ts.WTS_CURRENT_SERVER_HANDLE, session, what)
+    user = query(win32ts.WTSUserName)
+    if not user:
+        return None
+    sid, _, _ = win32security.LookupAccountName(None, f"{query(win32ts.WTSDomainName)}\\{user}")
+    return win32security.ConvertSidToStringSid(sid)
+
+
+def profile(sid: str) -> Path:
+    """Windows: the account's profile folder, as the machine records it."""
+    import winreg
+    key = rf"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+        return Path(os.path.expandvars(winreg.QueryValueEx(k, "ProfileImagePath")[0]))
 
 
 def _retire_per_user_daemon(identity: str, home: Path) -> None:
@@ -158,15 +184,15 @@ _TASK = "Steerholm"                         # the per-user install's logon task
 
 def _retire_logon_task(identity: str) -> None:
     """Windows: the person's logon task, the holmd.exe it ran, their
-    `%LOCALAPPDATA%\\steerholm\\bin` and its entry on their PATH. Setup runs
-    elevated in their own session (invoking_person), so all of it is theirs
-    to this process. Their holm.exe may be the `holm update` that ran this
+    `%LOCALAPPDATA%\\steerholm\\bin` and its entry on their PATH. Found by their
+    SID, as the account running setup may be another's (invoking_person).
+    Their holm.exe may be the `holm update` that ran this
     setup: a file that cannot be removed while it runs goes at the next
     restart."""
     from ..admin import account_name
     run = lambda *command: subprocess.run(list(command), capture_output=True, text=True,
                                           env=child_env())
-    folder = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "steerholm" / "bin"
+    folder = profile(identity) / "AppData" / "Local" / "steerholm" / "bin"
     if run("schtasks", "/Query", "/TN", _TASK).returncode != 0 and not folder.is_dir():
         return                              # no per-user install here
     run("schtasks", "/End", "/TN", _TASK)
@@ -182,16 +208,17 @@ def _retire_logon_task(identity: str) -> None:
         time.sleep(0.1)
     else:
         raise RuntimeError("Your per-user Steerholm daemon did not stop.")
-    _remove_from_user_path(str(folder))
+    _remove_from_user_path(identity, str(folder))
     if folder.is_dir():
         for item in folder.iterdir():
             _remove_now_or_at_restart(item)
         _remove_now_or_at_restart(folder)
 
 
-def _remove_from_user_path(folder: str) -> None:
+def _remove_from_user_path(identity: str, folder: str) -> None:
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+    # Their registry hive: loaded while they are signed in, as they are.
+    with winreg.OpenKey(winreg.HKEY_USERS, rf"{identity}\Environment", 0,
                         winreg.KEY_READ | winreg.KEY_WRITE) as key:
         try:
             value, kind = winreg.QueryValueEx(key, "Path")

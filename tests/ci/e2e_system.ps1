@@ -45,18 +45,20 @@ function ServicesRun {
     }
     return $true
 }
-# (SID, rights) of each entry, and whether nothing is inherited.
+# The SIDs of its entries, its owner's, and whether nothing is inherited.
 function Grants($path) {
     $acl = Get-Acl -LiteralPath $path
     $sids = $acl.Access | ForEach-Object {
         $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
     } | Sort-Object -Unique
-    return @{ Protected = $acl.AreAccessRulesProtected; Sids = @($sids) }
+    return @{ Protected = $acl.AreAccessRulesProtected; Sids = @($sids)
+              Owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value }
 }
 function GrantsAre($path, $expected) {
     $g = Grants $path
     $want = @($expected | Sort-Object -Unique)
     if (-not $g.Protected) { Write-Host "  $path inherits"; return $false }
+    if ($g.Owner -ne $ADMINISTRATORS) { Write-Host "  $path is owned by $($g.Owner)"; return $false }
     if (Compare-Object $g.Sids $want) { Write-Host "  $path grants: $($g.Sids -join ', ')"; return $false }
     return $true
 }
