@@ -294,17 +294,29 @@ def _log_stderr(reading, name: str, pid: int) -> None:
                 _, chunk = win32file.ReadFile(reading, _STDERR_LINE)
             except pywintypes.error:
                 break                       # broken pipe: no writer left
-            buffered += chunk
-            while b"\n" in buffered or len(buffered) >= _STDERR_LINE:
-                line, newline, rest = buffered.partition(b"\n")
-                if not newline:
-                    line, rest = buffered[:_STDERR_LINE], buffered[_STDERR_LINE:]
-                buffered = rest
+            lines, buffered = _lines(buffered + chunk)
+            for line in lines:
                 _log_line(name, pid, line)
         if buffered:
             _log_line(name, pid, buffered)
     finally:
         reading.Close()
+
+
+def _lines(buffered: bytes):
+    """The whole lines in `buffered`, each cut at _STDERR_LINE, and what is
+    left of it."""
+    lines = []
+    while True:
+        end = buffered.find(b"\n", 0, _STDERR_LINE + 1)
+        if end >= 0:
+            lines.append(buffered[:end])
+            buffered = buffered[end + 1:]
+        elif len(buffered) >= _STDERR_LINE:
+            lines.append(buffered[:_STDERR_LINE])
+            buffered = buffered[_STDERR_LINE:]
+        else:
+            return lines, buffered
 
 
 def _log_line(name: str, pid: int, line: bytes) -> None:

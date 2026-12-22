@@ -602,7 +602,7 @@ def _report_daemon() -> None:
     """The daemon's status once its service is started: running, or why not.
     Waited for as long as its service runs it (it may wait for its port, on
     connections still closing); one that ended is said at once. The limit is
-    only for a daemon stuck. Linux and macOS: `holm setup` and `holm start`."""
+    only for a daemon stuck. `holm setup` and `holm start`."""
     import time
     from .machine import services
     for _ in range(240):
@@ -792,6 +792,8 @@ def _windows_service(action: str, elevated: bool) -> None:
                               f"See: {escape(machine_windows.LOG_HINT)}")
             raise typer.Exit(code=1)
         return
+    if elevated:
+        _leave(said, "")                    # nothing said by an earlier run
     try:
         getattr(machine_windows, action)()
     except RuntimeError as e:
@@ -799,8 +801,6 @@ def _windows_service(action: str, elevated: bool) -> None:
         if elevated:
             _leave(said, str(e))
         raise typer.Exit(code=1)
-    if elevated:
-        _leave(said, "")
 
 
 def _leave(path: Path, text: str) -> None:

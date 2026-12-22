@@ -8,8 +8,9 @@ Get-ChildItem Env: | Where-Object { $_.Name -like '_PYI_*' } |
     ForEach-Object { Remove-Item "Env:$($_.Name)" }
 # Started from a holm run in PowerShell 7, Windows PowerShell inherits 7's
 # module paths and cannot load its own (Get-FileHash, Expand-Archive). Its
-# defaults, as PowerShell 7 itself sets them when it starts Windows PowerShell.
-if ($PSVersionTable.PSEdition -eq 'Desktop') {
+# defaults, as PowerShell 7 itself sets them when it starts Windows PowerShell
+# (only then: other software's module paths are kept).
+if ($PSVersionTable.PSEdition -eq 'Desktop' -and $env:PSModulePath -match '\\PowerShell\\') {
     $env:PSModulePath = @(
         (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'WindowsPowerShell\Modules'),
         (Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules'),

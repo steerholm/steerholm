@@ -281,7 +281,7 @@ class TestInvokingPersonWindows:
         monkeypatch.setattr(admin, "own_identity", lambda: "S-1-5-21-1-2-3-500")
         monkeypatch.setattr(per_user_install, "_session_person", lambda: me)
         assert per_user_install.invoking_person() == (
-            me, per_user_install.profile(me) / "AppData" / "Roaming" / "steerholm")
+            me, Path(os.environ["APPDATA"]) / "steerholm")
 
     def test_with_no_one_signed_in_the_process_own_account(self, monkeypatch):
         from steerholm import admin
@@ -292,6 +292,19 @@ class TestInvokingPersonWindows:
     def test_the_profile_is_the_machines_record(self):
         from steerholm import admin
         assert per_user_install.profile(admin.own_identity()) == Path.home()
+
+    def test_app_data_is_where_the_account_has_it(self):
+        # Read from their settings, as Explorer does: redirected, it is there.
+        from steerholm import admin
+        me = admin.own_identity()
+        assert per_user_install.app_data(me) == Path(os.environ["APPDATA"])
+        assert per_user_install.app_data(me, local=True) == Path(os.environ["LOCALAPPDATA"])
+
+    def test_app_data_of_an_account_not_signed_in_is_in_its_profile(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(per_user_install, "profile", lambda sid: tmp_path)
+        assert per_user_install.app_data("S-1-5-21-1-2-3-1001") == tmp_path / "AppData" / "Roaming"
+        assert (per_user_install.app_data("S-1-5-21-1-2-3-1001", local=True)
+                == tmp_path / "AppData" / "Local")
 
     def test_system_is_no_person(self, monkeypatch):
         from steerholm import admin

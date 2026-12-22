@@ -33,6 +33,7 @@ with a release note.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -105,7 +106,7 @@ def invoking_person() -> Optional[Tuple[str, Path]]:
         me = _session_person() or own_identity()
         if is_system_account(me):
             return None
-        return me, profile(me) / "AppData" / "Roaming" / "steerholm"
+        return me, app_data(me) / "steerholm"
     import pwd
     uid = os.environ.get("SUDO_UID", "")
     if not uid.isdigit() or int(uid) == 0:
@@ -137,6 +138,24 @@ def profile(sid: str) -> Path:
     key = rf"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}"
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
         return Path(os.path.expandvars(winreg.QueryValueEx(k, "ProfileImagePath")[0]))
+
+
+def app_data(sid: str, local: bool = False) -> Path:
+    """Windows: the account's AppData folder (Roaming, or Local), where it is:
+    Group Policy may redirect it, to a share. Read from their own settings,
+    there while they are signed in; otherwise the one in their profile."""
+    import winreg
+    home = profile(sid)
+    name, default = ("Local AppData", "Local") if local else ("AppData", "Roaming")
+    key = rf"{sid}\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    try:
+        with winreg.OpenKey(winreg.HKEY_USERS, key) as k:
+            value = winreg.QueryValueEx(k, name)[0]
+    except FileNotFoundError:
+        return home / "AppData" / default
+    # Theirs, not this process's: elevated over the shoulder, it is another's.
+    value = re.sub("%USERPROFILE%", lambda _: str(home), value, flags=re.IGNORECASE)
+    return Path(os.path.expandvars(value))
 
 
 def _retire_per_user_daemon(identity: str, home: Path) -> None:
@@ -193,7 +212,7 @@ def _retire_logon_task(identity: str) -> None:
     run = lambda *command: subprocess.run(list(command), capture_output=True, text=True,
                                           env=child_env())
     try:
-        folder = profile(identity) / "AppData" / "Local" / "steerholm" / "bin"
+        folder = app_data(identity, local=True) / "steerholm" / "bin"
     except FileNotFoundError:
         return                              # no profile: never signed in here
     if run("schtasks", "/Query", "/TN", _TASK).returncode != 0 and not folder.is_dir():

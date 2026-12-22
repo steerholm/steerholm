@@ -25,7 +25,7 @@ import win32service
 
 from . import winacl
 from .admin import GROUP, _group_sid
-from .config import DAEMON_SERVICE, DAEMON_SID, system_folder, system_logs, system_store
+from .config import DAEMON_SERVICE, DAEMON_SID, own_identity, system_folder, system_logs, system_store
 from .machine import binary
 
 SPAWNER_SERVICE = "SteerholmSpawner"
@@ -91,17 +91,21 @@ def apply(person: Optional[str]) -> bool:
         win32net.NetLocalGroupAddMembers(None, GROUP, 0,
                                          [{"sid": win32security.ConvertStringSidToSid(person)}])
     # What is there already is the administrators', the system's or the
-    # daemon's: anyone may make a folder in %ProgramData%, and its maker owns
-    # it and what they put in it, whatever access list it gets.
+    # daemon's, or this account's (an administrator's: with UAC off, what it
+    # makes is its own): anyone may make a folder in %ProgramData%, and its
+    # maker owns it and what they put in it, whatever access list it gets.
     if os.path.lexists(system_folder()):
-        winacl.refuse_foreign(system_folder(), (winacl.SYSTEM, winacl.ADMINISTRATORS, DAEMON_SID))
-    for folder, grants in _layout():
+        winacl.refuse_foreign(system_folder(), (winacl.SYSTEM, winacl.ADMINISTRATORS, DAEMON_SID,
+                                                own_identity()))
+    layout = _layout()
+    for folder, grants in layout:
         if not os.path.lexists(folder):
             winacl.make_folder(folder, grants)      # with its list from the start
         winacl.give(folder, grants, folder=True)
     if not ENVIRONMENT.exists():
-        # The system folder's entries: administrators write it, the daemon reads.
         ENVIRONMENT.write_text(_ENVIRONMENT_TEMPLATE, encoding="utf-8")
+    # The system folder's entries: administrators write it, the daemon reads.
+    winacl.give(ENVIRONMENT, layout[0][1], folder=False)
     holmd = str(Path(binary()).with_name("holmd.exe"))
     scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ALL_ACCESS)
     try:
@@ -164,10 +168,11 @@ def stop() -> None:
     the binary, which an update replaces. The daemon first, as it depends on
     the spawner.
 
-    One that failed is stopped already, but to be started again in a moment
+    One that failed is stopped already, but may be started again in a moment
     (its recovery actions), as systemd's stop cancels: while stopping, the
     services are disabled, so that start is refused, and enabled again once
-    it is due."""
+    it is due. Windows does not tell whether one is due: one that failed
+    and was not run since is waited for, each time."""
     restarting = False
     _set_start(win32service.SERVICE_DISABLED)
     try:
@@ -176,7 +181,7 @@ def stop() -> None:
             if status is None:
                 continue
             if status["CurrentState"] == win32service.SERVICE_STOPPED:
-                restarting = restarting or _restarting(status)
+                restarting = restarting or _failed(status)
                 continue
             process = _open_process(status["ProcessId"])
             try:
@@ -235,7 +240,10 @@ def _set_start(start: int) -> None:
 
 @_said
 def start() -> None:
-    """The daemon's service, and so the spawner's, which it depends on."""
+    """The daemon's service, and so the spawner's, which it depends on.
+    Enabled first: a stop that did not end (its process killed, the machine
+    off) leaves them disabled."""
+    _set_start(win32service.SERVICE_AUTO_START)
     scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
     try:
         handle = win32service.OpenService(scm, DAEMON_SERVICE, win32service.SERVICE_START)
@@ -252,8 +260,9 @@ def start() -> None:
 
 
 def state() -> str:
-    """The daemon's service as `holm status` tells it: running, restarting (it
-    ended with an error, and is started again), or stopped."""
+    """The daemon's service as `holm status` tells it: running, failed (it
+    ended with an error and has not run since: Windows does not tell whether
+    its recovery actions start it again), or stopped."""
     status = _status(DAEMON_SERVICE)
     if status is None:
         return "stopped"
@@ -261,14 +270,14 @@ def state() -> str:
     if current in (win32service.SERVICE_RUNNING, win32service.SERVICE_START_PENDING,
                    win32service.SERVICE_CONTINUE_PENDING):
         return "running"
-    if _restarting(status):
-        return "restarting"
+    if _failed(status):
+        return "failed"
     return "stopped"
 
 
-def _restarting(status: dict) -> bool:
-    """Stopped by a failure: its recovery actions start it again. 1077: not
-    started since boot."""
+def _failed(status: dict) -> bool:
+    """Stopped by a failure, and not run since. 1077: not started since
+    boot."""
     return (status["CurrentState"] == win32service.SERVICE_STOPPED
             and status["Win32ExitCode"] not in (0, 1077))
 

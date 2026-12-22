@@ -46,7 +46,10 @@ def read_environment(path: Path) -> None:
 
 class _Service(win32serviceutil.ServiceFramework):
     """Stopped at shutdown as when asked to stop: as systemd and launchd stop
-    theirs, the daemon closing its servers rather than having them killed."""
+    theirs, the daemon closing its servers rather than having them killed.
+    Windows tells all services of a shutdown at once, whatever they depend
+    on: the daemon is told before (preshutdown), so that it has closed its
+    servers before the spawner, ending, kills what is left."""
 
     def GetAcceptedControls(self):
         return super().GetAcceptedControls() | win32service.SERVICE_ACCEPT_SHUTDOWN
@@ -82,6 +85,13 @@ class DaemonService(_Service):
             self._loop.run_until_complete(self._loop.shutdown_asyncgens())
             self._loop.close()
         self.ReportServiceStatus(win32service.SERVICE_STOPPED)
+
+    def GetAcceptedControls(self):
+        return super().GetAcceptedControls() | win32service.SERVICE_ACCEPT_PRESHUTDOWN
+
+    def SvcOtherEx(self, control, event_type, data):
+        if control == win32service.SERVICE_CONTROL_PRESHUTDOWN:
+            self.SvcStop()
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
