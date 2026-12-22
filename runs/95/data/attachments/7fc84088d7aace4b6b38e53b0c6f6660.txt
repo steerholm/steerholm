@@ -1,0 +1,2 @@
+WARNING  steerholm:winservice.py:42 C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_other_lines_are_said_and_0\environment, line 1: not KEY=VALUE, not used
+WARNING  steerholm:winservice.py:42 C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_other_lines_are_said_and_0\environment, line 2: not KEY=VALUE, not used

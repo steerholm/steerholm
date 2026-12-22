@@ -1,0 +1,5 @@
+INFO     steerholm.spawner:spawner_win.py:167 Spawner listening on \\.\pipe\steerholm-spawner-test-04e72839066b496f8117e5b50ca9ab94 for S-1-5-21-1326781838-1725453237-3268527573-500
+WARNING  steerholm.spawner:spawner_win.py:196 Refused to start a server: 1 validation error for StartRequest
+owner
+  Input should be a valid string [type=string_type, input_value=1000, input_type=int]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_type

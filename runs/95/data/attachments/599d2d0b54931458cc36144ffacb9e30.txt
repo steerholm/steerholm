@@ -1,0 +1,1 @@
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 3.

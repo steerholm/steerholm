@@ -1,0 +1,1 @@
+{"id":"d33e64a8f251b86ebd633afad86e75df.89f3cf66736376d4aef2bd6af3e306a0","fullName":"tests.unit.test_cli_commands#test_status_when_the_daemon_does_not_answer","name":"test_status_when_the_daemon_does_not_answer[linux-stopped-Daemon is not running.-3]","status":"passed","testResultsByEnv":{"default":"259f7812b2d2b84de81d951a4f9ff5ac"}}

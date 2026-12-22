@@ -1,0 +1,1 @@
+{"id":"670a46e418d6a64aa98c886a7e53ce29.bbd14b22084aff1618a0dcd17b64af30","fullName":"tests.integration.test_spawner#test_a_malformed_request_is_answered_with_what_is_wrong","name":"test_a_malformed_request_is_answered_with_what_is_wrong[not json-Invalid JSON]","status":"passed","testResultsByEnv":{"default":"927b23babb4a3f520808f7668cf788d5"}}

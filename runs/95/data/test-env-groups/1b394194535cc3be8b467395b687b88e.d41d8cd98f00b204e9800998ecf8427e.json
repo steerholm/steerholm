@@ -1,0 +1,1 @@
+{"id":"1b394194535cc3be8b467395b687b88e.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_cli_commands#test_a_refused_systemctl_fails_the_command_linux","name":"test_a_refused_systemctl_fails_the_command_linux","status":"passed","testResultsByEnv":{"default":"ddfddc2bf32e3243ef62e21a89e67e64"}}
