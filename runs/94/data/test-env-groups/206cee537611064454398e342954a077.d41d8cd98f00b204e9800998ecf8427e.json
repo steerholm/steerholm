@@ -1,0 +1,1 @@
+{"id":"206cee537611064454398e342954a077.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_cli_commands#test_the_installer_piped_unelevated_says_to_use_sudo","name":"test_the_installer_piped_unelevated_says_to_use_sudo","status":"passed","testResultsByEnv":{"default":"4a41407d187f5cc26146dc6189a8eda7"}}

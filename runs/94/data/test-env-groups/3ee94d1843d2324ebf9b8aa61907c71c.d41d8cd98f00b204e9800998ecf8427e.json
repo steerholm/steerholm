@@ -1,0 +1,1 @@
+{"id":"3ee94d1843d2324ebf9b8aa61907c71c.d41d8cd98f00b204e9800998ecf8427e","fullName":"smoke.scenario::purge removes the state, the environment file and the logs (darwin-arm64)","name":"purge removes the state, the environment file and the logs (darwin-arm64)","status":"passed","testResultsByEnv":{"default":"e30bacfe5107cba4e206f4db1f8b3ffd"}}

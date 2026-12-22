@@ -1,0 +1,1 @@
+{"id":"d33e64a8f251b86ebd633afad86e75df.35b9c72559409d7a116f14c6a1bde204","fullName":"tests.unit.test_cli_commands#test_status_when_the_daemon_does_not_answer","name":"test_status_when_the_daemon_does_not_answer[darwin-stopped-Daemon is not running.-3]","status":"passed","testResultsByEnv":{"default":"aff98d42de9478edddbb1f848d55941a"}}
