@@ -192,7 +192,10 @@ def _retire_logon_task(identity: str) -> None:
     from ..admin import account_name
     run = lambda *command: subprocess.run(list(command), capture_output=True, text=True,
                                           env=child_env())
-    folder = profile(identity) / "AppData" / "Local" / "steerholm" / "bin"
+    try:
+        folder = profile(identity) / "AppData" / "Local" / "steerholm" / "bin"
+    except FileNotFoundError:
+        return                              # no profile: never signed in here
     if run("schtasks", "/Query", "/TN", _TASK).returncode != 0 and not folder.is_dir():
         return                              # no per-user install here
     run("schtasks", "/End", "/TN", _TASK)
