@@ -134,8 +134,11 @@ class Logon:
 
     def close(self) -> None:
         if self.profile is not None:
+            # Detached first: UnloadUserProfile closes the key itself, and the
+            # PyHKEY would close it again when collected, by then perhaps
+            # another thread's handle that reused its value.
             try:
-                win32profile.UnloadUserProfile(self.token, self.profile)
+                win32profile.UnloadUserProfile(self.token, self.profile.Detach())
             except pywintypes.error:
                 pass                # still in use by something else; Windows unloads it later
         self.token.Close()
