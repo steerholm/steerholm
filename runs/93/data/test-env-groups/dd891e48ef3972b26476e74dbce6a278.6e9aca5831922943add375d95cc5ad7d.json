@@ -1,0 +1,1 @@
+{"id":"dd891e48ef3972b26476e74dbce6a278.6e9aca5831922943add375d95cc5ad7d","fullName":"tests.unit.test_cli_commands#test_status_win32_when_the_daemon_does_not_answer","name":"test_status_win32_when_the_daemon_does_not_answer[restarting-Daemon is restarting after a failure.-1]","status":"passed","testResultsByEnv":{"default":"83d499c0a8973deb2d88c5abb45b35dc"}}

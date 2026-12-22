@@ -1,0 +1,5 @@
+INFO     steerholm.spawner:spawner_win.py:164 Spawner listening on \\.\pipe\steerholm-spawner-test-10642377e000432eafc4d491b3a29c52 for S-1-5-21-1326781838-1725453237-3268527573-500
+WARNING  steerholm.spawner:spawner_win.py:193 Refused to start a server: 1 validation error for StartRequest
+owner
+  Field required [type=missing, input_value={'command': ['x']}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/missing

@@ -1,0 +1,1 @@
+{"id":"0d232cc5ca5f9e20ec2bf025081459e8.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_machine_linux.TestThePerUserDaemonRetires#test_a_service_manager_not_running_is_no_failure","name":"test_a_service_manager_not_running_is_no_failure","status":"passed","testResultsByEnv":{"default":"46a85c4a411938d22081b64a29e749b9"}}

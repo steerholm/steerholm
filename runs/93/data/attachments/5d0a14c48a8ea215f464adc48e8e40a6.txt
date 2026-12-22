@@ -1,0 +1,2 @@
+INFO     steerholm.spawner:spawner.py:155 Spawner listening on /tmp/spq3fthvoq/s for uid 1001
+WARNING  steerholm.spawner:spawner.py:202 Refused to start a server: This Steerholm runs as runner, so it can start servers only as runner.

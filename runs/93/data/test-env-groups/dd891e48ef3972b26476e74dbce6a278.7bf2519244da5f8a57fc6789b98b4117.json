@@ -1,0 +1,1 @@
+{"id":"dd891e48ef3972b26476e74dbce6a278.7bf2519244da5f8a57fc6789b98b4117","fullName":"tests.unit.test_cli_commands#test_status_win32_when_the_daemon_does_not_answer","name":"test_status_win32_when_the_daemon_does_not_answer[running-Daemon is running but not answering.-1]","status":"passed","testResultsByEnv":{"default":"c9f693f4461e310250639dd3d7694f45"}}
