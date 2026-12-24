@@ -24,7 +24,7 @@ from starlette.routing import Route
 
 from . import __version__
 from .admin import (
-    AdminServer, ChannelInUse, account_name, channel_name, is_system_account, refuse_if_taken,
+    AdminServer, ChannelInUse, account_name, is_system_account, refuse_if_taken, served_channel,
 )
 from .config import ConfigManager, UnusableStateError
 from .errors import AUTHORIZATION_DENIED_CODE, authorization_denied, server_unavailable
@@ -1057,7 +1057,7 @@ class SteerholmGateway:
             logger.error(str(e))
             raise SystemExit(1)
         except OSError as e:
-            logger.error(f"Could not open the admin channel at {channel_name()}: {e}")
+            logger.error(f"Could not open the admin channel at {served_channel()}: {e}")
             raise SystemExit(1)
         supervisor = None
         try:

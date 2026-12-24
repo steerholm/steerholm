@@ -404,9 +404,22 @@ class TestTheRuntimeFolder:
         runtime, _ = runtime
         monkeypatch.setattr(grp, "getgrnam", lambda name: grp.struct_group(("steerholm", "x", 4242, [])))
         monkeypatch.setattr(admin._config, "system_runtime", lambda: runtime)
+        monkeypatch.delenv("STEERHOLM_CONFIG_DIR")
         spawner.prepare_runtime(1234)
         assert admin.daemon_socket().parent == runtime / "daemon"
         assert (runtime / "daemon").is_dir()
+
+    def test_a_config_dir_override_finds_its_own_daemon_beside_it(self, runtime, monkeypatch, tmp_path):
+        # A test daemon (`STEERHOLM_CONFIG_DIR=... holm serve`) on a machine
+        # with the system install: the CLI given the same folder reaches it.
+        from steerholm import admin
+        runtime, _ = runtime
+        runtime.mkdir(parents=True)
+        monkeypatch.setattr(admin._config, "system_runtime", lambda: runtime)
+        monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+        assert admin.daemon_socket() == admin.socket_path()
+        monkeypatch.delenv("STEERHOLM_CONFIG_DIR")
+        assert admin.daemon_socket().parent == runtime / "daemon"
 
     def test_before_the_group_exists_the_daemons_own(self, runtime, monkeypatch):
         import grp

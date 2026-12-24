@@ -91,7 +91,8 @@ def _maybe_notify_update() -> None:
     import time
     from .updater import fetch_latest_tag, is_newer
 
-    if os.environ.get("STEERHOLM_NO_UPDATE_CHECK"):
+    # A daemon of one's own: `holm update` is the system install's.
+    if os.environ.get("STEERHOLM_NO_UPDATE_CHECK") or _own_daemon():
         return
 
     path = _update_cache_path()
@@ -166,12 +167,33 @@ def _ask_daemon(op: str, **args):
 
 def _daemon_failed(e: Exception) -> NoReturn:
     """Say why the daemon could not answer, and exit."""
-    if isinstance(e, admin.DaemonNotRunning):
+    if isinstance(e, admin.DaemonNotRunning) and _own_daemon():
+        console.print(f"[bold red]Error:[/bold red] No daemon is serving "
+                      f"{escape(os.environ['STEERHOLM_CONFIG_DIR'])}. Start one with "
+                      f"[bold]holm serve[/bold], or unset STEERHOLM_CONFIG_DIR to use the "
+                      f"system install.")
+    elif isinstance(e, admin.DaemonNotRunning):
         console.print("[bold red]Error:[/bold red] The daemon is not running. "
                       "Start it with [bold]holm start[/bold].")
     else:
         console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
     raise typer.Exit(code=1)
+
+
+def _own_daemon() -> bool:
+    """STEERHOLM_CONFIG_DIR is set: the CLI serves a daemon of its own
+    (`holm serve`), not the system install."""
+    return bool(os.environ.get("STEERHOLM_CONFIG_DIR"))
+
+
+def _system_install_only(command: str) -> None:
+    """The system install's commands refuse while STEERHOLM_CONFIG_DIR is set,
+    rather than manage a daemon the rest of the CLI does not talk to."""
+    if _own_daemon():
+        err_console.print(f"[bold red]Error:[/bold red] holm {command} manages the system "
+                          f"install and does not run while STEERHOLM_CONFIG_DIR is set. "
+                          f"Unset it to use the system install.")
+        raise typer.Exit(code=1)
 
 
 def _parse_env(pairs: Optional[List[str]]) -> dict:
@@ -218,6 +240,8 @@ def update(
     """Update Steerholm from a GitHub release (latest by default)."""
     if ctx.invoked_subcommand is not None:
         return
+    if not check:
+        _system_install_only("update")
     try:
         info = update_binary(tag=tag, check_only=True, force=force)
     except UpdateError as e:
@@ -288,7 +312,8 @@ def update_set(
         console.print("[bold red]Error:[/bold red] Give --check on or --check off.")
         raise typer.Exit(code=1)
     _ask_daemon("update_set", check=check == "on")
-    _remember_update_check(check == "on")
+    if not _own_daemon():                  # the machine's setting, not a test daemon's
+        _remember_update_check(check == "on")
     console.print(f"[bold green]Checking for new releases is {check}.[/bold green]")
 
 
@@ -571,6 +596,7 @@ def setup_command():
     from .config import system_store
     from .machine import is_elevated, services, setup
     from .migrations.per_user_install import Moved
+    _system_install_only("setup")
     if not is_elevated():
         how = "from an elevated prompt" if os.name == "nt" else "as root: sudo holm setup"
         err_console.print(f"[bold red]Error:[/bold red] Run this {how}.")
@@ -719,6 +745,8 @@ def start(
 ):
     """Start the Steerholm daemon via the platform service manager."""
     import sys
+    if not elevated:                        # the elevated step: checked before it
+        _system_install_only("start")
 
     # The service manager returns once the service is started: whether the
     # daemon came up is the daemon's to say.
@@ -847,6 +875,8 @@ def stop(
 ):
     """Stop the Steerholm daemon via the platform service manager."""
     import sys
+    if not elevated:                        # the elevated step: checked before it
+        _system_install_only("stop")
 
     if sys.platform == "linux":
         _systemctl("stop", "steerholm", "steerholm-spawner")
@@ -887,6 +917,10 @@ def status():
         admin.request("ping")
         console.print("[bold green]Daemon is running.[/bold green]")
         return
+    except admin.SystemHoldsPipe as e:
+        # Not the folder's daemon: none serves it.
+        console.print(f"[yellow]{escape(str(e))}[/yellow]")
+        raise typer.Exit(code=3)
     except admin.AdminError as e:
         # About the caller, not the daemon: kept out by the OS, or by the
         # daemon's own check of the account database.
@@ -897,7 +931,11 @@ def status():
                           f"{escape(str(e))}")
         raise typer.Exit(code=1)
     except admin.DaemonNotRunning:
-        pass
+        if _own_daemon():
+            # Not the system install's: no service to ask about.
+            console.print(f"[yellow]No daemon is serving "
+                          f"{escape(os.environ['STEERHOLM_CONFIG_DIR'])}.[/yellow]")
+            raise typer.Exit(code=3)
 
     # It did not answer: what the service manager says of it, the same on
     # every OS, with the LSB status codes (0 running, 1 failed, 3 not running,

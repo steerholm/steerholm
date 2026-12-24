@@ -185,4 +185,6 @@ if [ -n "${STEERHOLM_NO_SERVICE:-}" ]; then
     exit 0
 fi
 # The machine: account, group, store, services — then the daemon's status.
-"$SYSTEM_BIN" setup
+# Without STEERHOLM_CONFIG_DIR, which setup refuses: it sets up the system
+# install, whatever folder a daemon of one's own uses.
+env -u STEERHOLM_CONFIG_DIR "$SYSTEM_BIN" setup

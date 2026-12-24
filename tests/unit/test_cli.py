@@ -9,6 +9,9 @@ from typer.testing import CliRunner
 from steerholm.main import app
 from steerholm.updater import ReleaseAsset, ReleaseInfo, UpdateError
 
+# The system install's CLI (see the fixture).
+pytestmark = pytest.mark.usefixtures("system_install")
+
 runner = CliRunner()
 
 

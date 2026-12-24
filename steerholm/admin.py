@@ -49,6 +49,11 @@ class NotAllowed(AdminError):
     """The caller may not use the daemon: the reason is about them."""
 
 
+class SystemHoldsPipe(AdminError):
+    """Windows, STEERHOLM_CONFIG_DIR set: the system install's daemon is on
+    the one pipe, so none serves the folder."""
+
+
 class ChannelInUse(Exception):
     """Another daemon already serves the admin channel."""
 
@@ -61,6 +66,9 @@ _SYSTEM = "S-1-5-18"
 _DAEMON_SID = _config.DAEMON_SID
 JOINED_AFTER_SIGN_IN = (f"You were added to the {GROUP} group after this session started. "
                         f"Sign out and back in (or open a new login shell) to use Steerholm.")
+SYSTEM_HOLDS_PIPE = ("The system install's daemon holds the admin channel, and on Windows "
+                     "only one daemon runs at a time. Unset STEERHOLM_CONFIG_DIR to use "
+                     "it, or stop it (holm stop, with the variable unset) to run your own.")
 NOT_ALLOWED = (f"Only members of the {GROUP} group can use Steerholm on this machine. "
                f"Ask an administrator to add you.")
 
@@ -80,15 +88,19 @@ def _system_socket():
 
 
 def daemon_socket():
-    """Where the CLI finds the daemon: the system install's whenever the
-    machine has it, else the caller's own (`holm serve`)."""
+    """Where the CLI finds the daemon: the one serving STEERHOLM_CONFIG_DIR
+    when it is set (a separate daemon, even beside the system install); else
+    the system install's whenever the machine has it, else the caller's own
+    (`holm serve`)."""
+    if os.environ.get("STEERHOLM_CONFIG_DIR"):
+        return socket_path()
     system = _config.system_runtime()
     return _system_socket() if system.is_dir() else socket_path()
 
 
-def channel_name() -> str:
-    """Where the admin channel lives, for messages."""
-    return PIPE_NAME if os.name == "nt" else str(daemon_socket())
+def served_channel() -> str:
+    """Where this daemon serves its admin channel, for messages."""
+    return PIPE_NAME if os.name == "nt" else str(socket_path())
 
 
 # ── who is on the other end ─────────────────────────────────────────
@@ -566,7 +578,11 @@ def _open_channel():
             # virtual account). The pipe's owner says which, with no access to
             # its process needed.
             from . import winpipe
-            if winpipe.owner(handle) not in (own_identity(), _DAEMON_SID):
+            owner = winpipe.owner(handle)
+            if owner == _DAEMON_SID and os.environ.get("STEERHOLM_CONFIG_DIR"):
+                # One pipe for the machine: the folder's daemon is not on it.
+                raise SystemHoldsPipe(SYSTEM_HOLDS_PIPE)
+            if owner not in (own_identity(), _DAEMON_SID):
                 raise AdminError(f"{PIPE_NAME} is not served by Steerholm's daemon.")
             mode = wintypes.DWORD(_PIPE_READMODE_BYTE)
             _check(_kernel32.SetNamedPipeHandleState(handle, ctypes.byref(mode), None, None))

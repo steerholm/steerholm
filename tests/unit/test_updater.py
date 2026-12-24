@@ -393,7 +393,7 @@ def test_a_local_write_failure_is_not_blamed_on_the_server(tmp_path, monkeypatch
     assert not isinstance(raised.value, _u.UpdateError)
 
 
-def test_update_refuses_when_checksums_cannot_be_downloaded(monkeypatch):
+def test_update_refuses_when_checksums_cannot_be_downloaded(system_install, monkeypatch):
     # End to end through the command: nothing is run, and it says why.
     from typer.testing import CliRunner
     from steerholm.main import app

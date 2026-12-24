@@ -99,6 +99,14 @@ def _private_admin_channel(monkeypatch):
     yield
     shutil.rmtree(directory, ignore_errors=True)
 
+@pytest.fixture
+def system_install(monkeypatch):
+    """The CLI as on a machine with the system install: the suite's
+    STEERHOLM_CONFIG_DIR unset, which would make it a daemon of its own's. The
+    state folder was read from it at import, so it stays the suite's."""
+    monkeypatch.delenv("STEERHOLM_CONFIG_DIR", raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _private_update_cache(monkeypatch, tmp_path):
     """The update check's cache in a folder of the test's own, never the real

@@ -384,3 +384,27 @@ def test_away_from_the_domain_the_sign_in_groups_decide(monkeypatch):
     assert admin.may_administer(someone, daemon, {"S-1-5-32-544"})             # an administrator
     assert not admin.may_administer(someone, daemon, {"S-1-5-32-545"})         # just a user
     assert not admin.may_administer(someone, daemon, None)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="one pipe for the machine")
+@pytest.mark.asyncio
+async def test_a_daemon_of_ones_own_is_not_the_system_installs_on_the_pipe(monkeypatch):
+    # STEERHOLM_CONFIG_DIR set (as the suite has it), and the system install's
+    # daemon on the pipe: refused, rather than changing the system install.
+    async def ping(caller, args):
+        return {}
+
+    monkeypatch.setattr("steerholm.winpipe.owner", lambda handle: admin._DAEMON_SID)
+    with pytest.raises(admin.SystemHoldsPipe):
+        await _serve({"ping": ping}, lambda: admin.request("ping"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="one pipe for the machine")
+@pytest.mark.asyncio
+async def test_without_a_config_dir_the_system_installs_daemon_is_used(monkeypatch):
+    async def ping(caller, args):
+        return {}
+
+    monkeypatch.setattr("steerholm.winpipe.owner", lambda handle: admin._DAEMON_SID)
+    monkeypatch.delenv("STEERHOLM_CONFIG_DIR")
+    assert await _serve({"ping": ping}, lambda: admin.request("ping")) == {}

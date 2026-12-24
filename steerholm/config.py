@@ -333,7 +333,8 @@ class ConfigManager:
         raise SchemaError(
             f"{CONFIG_DIR} is schema v{version}, from an earlier version of "
             f"Steerholm; this build uses v{migrations.CURRENT_VERSION}. The daemon "
-            "upgrades it when it starts: run `holm start`. If the daemon does not "
+            "upgrades it when it starts: run `holm start` (`holm serve` for a daemon "
+            "of your own). If the daemon does not "
             f"come up, its log says why: {daemon_log_hint()}."
         )
 

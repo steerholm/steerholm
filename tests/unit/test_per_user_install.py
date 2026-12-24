@@ -313,6 +313,7 @@ class TestInvokingPersonWindows:
         assert per_user_install.invoking_person() is None
 
 
+@pytest.mark.usefixtures("system_install")
 class TestSetup:
     runner = CliRunner()
 

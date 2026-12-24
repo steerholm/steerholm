@@ -13,6 +13,9 @@ from steerholm.events import read_events
 from steerholm.gateway import SteerholmGateway
 from steerholm.main import app, _format_uptime, _status_markup
 
+# The system install's CLI (see the fixture).
+pytestmark = pytest.mark.usefixtures("system_install")
+
 runner = CliRunner()
 
 
@@ -811,6 +814,70 @@ def test_status_win32_when_the_daemon_does_not_answer(windows, daemon_down, stat
     assert result.exit_code == code and said in result.output
 
 
+@pytest.mark.parametrize("command", [["start"], ["stop"], ["setup"], ["update", "--yes"]])
+def test_the_system_installs_commands_refuse_beside_a_daemon_of_ones_own(command, monkeypatch, tmp_path):
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    service = MagicMock()
+    for name in ("subprocess.run", "steerholm.main.update_binary",
+                 "steerholm.main.run_update_installer", "steerholm.main._report_daemon",
+                 "os._exit"):
+        monkeypatch.setattr(name, service)
+    result = runner.invoke(app, command)
+    assert result.exit_code == 1
+    assert "STEERHOLM_CONFIG_DIR is set" in " ".join(result.output.split())
+    service.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["start", "stop"])
+def test_the_elevated_step_is_not_refused_again(command, monkeypatch, tmp_path):
+    # Windows: the UAC child's environment is the account's saved one, which
+    # may name a folder the person's session does not; the parent checked.
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("sys.platform", "win32")
+    service = MagicMock()
+    monkeypatch.setattr(m, "_windows_service", service)
+    assert runner.invoke(app, [command, "--elevated"]).exit_code == 0
+    service.assert_called_once_with(command, True)
+
+
+def test_a_data_command_says_the_system_installs_daemon_holds_the_pipe(monkeypatch, tmp_path):
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+
+    def request(op, **args):
+        raise m.admin.SystemHoldsPipe(m.admin.SYSTEM_HOLDS_PIPE)
+    monkeypatch.setattr(m.admin, "request", request)
+    result = runner.invoke(app, ["list", "servers"])
+    assert result.exit_code == 1
+    assert "holds the admin channel" in " ".join(result.output.split())
+
+
+def test_update_check_runs_beside_a_daemon_of_ones_own(monkeypatch, tmp_path):
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("steerholm.main.update_binary",
+                        lambda **kw: MagicMock(update_available=False))
+    assert runner.invoke(app, ["update", "--check"]).exit_code == 0
+
+
+def test_status_of_a_daemon_of_ones_own_asks_no_service(monkeypatch, tmp_path):
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(m, "_service_state", MagicMock(side_effect=AssertionError))
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == 3
+    assert "No daemon is serving" in result.output
+
+
+def test_status_with_the_system_installs_daemon_on_the_pipe(monkeypatch, tmp_path):
+    # Windows, STEERHOLM_CONFIG_DIR set: no daemon serves the folder.
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+
+    def request(op, **args):
+        raise m.admin.SystemHoldsPipe(m.admin.SYSTEM_HOLDS_PIPE)
+    monkeypatch.setattr(m.admin, "request", request)
+    result = runner.invoke(app, ["status"])
+    assert result.exit_code == 3
+    assert "holds the admin channel" in " ".join(result.output.split())
+
+
 def test_status_unsupported(monkeypatch):
     monkeypatch.setattr("sys.platform", "sunos")
     assert runner.invoke(app, ["status"]).exit_code == 1
@@ -867,6 +934,17 @@ def test_notify_update_falls_back_to_cache_on_fetch_error(tmp_path, monkeypatch)
     monkeypatch.setattr(m, "err_console", mock_console)
     m._maybe_notify_update()
     assert mock_console.print.called  # hints from the cached latest despite the fetch error
+
+
+def test_no_update_hint_beside_a_daemon_of_ones_own(tmp_path, monkeypatch):
+    monkeypatch.delenv("STEERHOLM_NO_UPDATE_CHECK", raising=False)
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(m, "_update_cache_path", lambda: tmp_path / "update-check.json")
+    (tmp_path / "update-check.json").write_text(json.dumps({"checked_at": 9e12, "latest": "9.9.9"}))
+    mock_console = MagicMock()
+    monkeypatch.setattr(m, "err_console", mock_console)
+    m._maybe_notify_update()
+    mock_console.print.assert_not_called()
 
 
 def test_notify_update_cache_write_failure_is_silent(tmp_path, monkeypatch):
@@ -1164,6 +1242,14 @@ def test_update_set_turns_it_off_for_the_machine(cli, monkeypatch):
     assert result.exit_code == 0, result.output
     assert cli.config.updates.check is False                     # in the state
     assert "off" in runner.invoke(app, ["update", "config"]).output
+
+
+def test_update_set_for_a_daemon_of_ones_own_leaves_the_persons_cache(cli, monkeypatch, tmp_path):
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    remember = MagicMock()
+    monkeypatch.setattr(m, "_remember_update_check", remember)
+    assert runner.invoke(app, ["update", "set", "--check", "off"]).exit_code == 0
+    remember.assert_not_called()
 
 
 @pytest.mark.parametrize("value", [None, "no", "false"])
@@ -2037,6 +2123,14 @@ def test_log_with_the_daemon_stopped(cli, daemon_down):
     result = runner.invoke(app, ["log"])
     assert result.exit_code == 1
     assert "daemon is not running" in result.output
+
+
+def test_a_daemon_of_ones_own_not_running_says_how_to_start_it(cli, daemon_down, monkeypatch, tmp_path):
+    monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    result = runner.invoke(app, ["log"])
+    out = " ".join(result.output.split())
+    assert result.exit_code == 1
+    assert f"No daemon is serving {tmp_path}" in out and "holm serve" in out
 
 
 def test_print_plan_names_what_starts_and_stops(capsys):
