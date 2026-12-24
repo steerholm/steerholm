@@ -2128,9 +2128,9 @@ def test_log_with_the_daemon_stopped(cli, daemon_down):
 def test_a_daemon_of_ones_own_not_running_says_how_to_start_it(cli, daemon_down, monkeypatch, tmp_path):
     monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
     result = runner.invoke(app, ["log"])
-    out = " ".join(result.output.split())
+    out = "".join(result.output.split())          # a long path wraps mid-word
     assert result.exit_code == 1
-    assert f"No daemon is serving {tmp_path}" in out and "holm serve" in out
+    assert "".join(f"No daemon is serving {tmp_path}".split()) in out and "holmserve" in out
 
 
 def test_print_plan_names_what_starts_and_stops(capsys):
