@@ -1,0 +1,1 @@
+{"id":"0a2b1377f9436f4d06ecd7b2d1e7edcf.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_daemon_port#test_where_the_bind_goes_through_closing_connections_it_is_refused_at_once","name":"test_where_the_bind_goes_through_closing_connections_it_is_refused_at_once","status":"passed","testResultsByEnv":{"default":"3d604a27a27c56ae4b46ecfe0b42e3ce"}}

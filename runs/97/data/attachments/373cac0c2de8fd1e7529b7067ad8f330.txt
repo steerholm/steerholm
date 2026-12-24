@@ -1,0 +1,2 @@
+INFO     steerholm.spawner:spawner.py:155 Spawner listening on /tmp/spzqkux0m9/s for uid 1002
+WARNING  steerholm.spawner:spawner.py:193 Refused a connection from uid 1001

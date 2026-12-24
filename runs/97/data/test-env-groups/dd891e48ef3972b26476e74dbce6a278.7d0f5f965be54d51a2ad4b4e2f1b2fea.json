@@ -1,0 +1,1 @@
+{"id":"dd891e48ef3972b26476e74dbce6a278.7d0f5f965be54d51a2ad4b4e2f1b2fea","fullName":"tests.unit.test_cli_commands#test_status_win32_when_the_daemon_does_not_answer","name":"test_status_win32_when_the_daemon_does_not_answer[stopped-Daemon is not running.-3]","status":"passed","testResultsByEnv":{"default":"e09fdb46f6b03f0a571b53693009f215"}}
