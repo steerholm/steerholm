@@ -149,9 +149,9 @@ try {
     # Without STEERHOLM_CONFIG_DIR, which setup refuses: it sets up the system
     # install, whatever folder a daemon of one's own uses. Put back after: run
     # with iex, this is the person's own session.
-    $configDir = $env:STEERHOLM_CONFIG_DIR
+    $steerholmConfigDir = $env:STEERHOLM_CONFIG_DIR
     Remove-Item Env:STEERHOLM_CONFIG_DIR -ErrorAction SilentlyContinue
-    try { & $holm setup } finally { if ($configDir) { $env:STEERHOLM_CONFIG_DIR = $configDir } }
+    try { & $holm setup } finally { if ($steerholmConfigDir) { $env:STEERHOLM_CONFIG_DIR = $steerholmConfigDir } }
     Exit-Installer $LASTEXITCODE
 } catch {
     $failure = $_
