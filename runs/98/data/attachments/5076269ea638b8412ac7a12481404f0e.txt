@@ -1,0 +1,1 @@
+INFO     steerholm.spawner:spawner.py:155 Spawner listening on /tmp/spt0_98pxo/s for uid 1001

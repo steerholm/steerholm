@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 98,
+    "run_id": "51788024566",
+    "date": "2026-12-25T13:24:42Z",
+    "ref": "fix/config-dir-channel",
+    "commit": "af4c3e7cccee437a7f9945be878ceafbf3dd5632",
+    "trigger": "workflow_dispatch",
+    "passed": 3132,
+    "failed": 0,
+    "skipped": 272
+  },
+  {
     "run_number": 97,
     "run_id": "51669247484",
     "date": "2026-12-24T23:59:13Z",
