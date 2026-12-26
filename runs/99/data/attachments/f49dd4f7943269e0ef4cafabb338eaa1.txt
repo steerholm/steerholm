@@ -1,0 +1,2 @@
+INFO     steerholm:gateway.py:1050 Listening on http://127.0.0.1:0/mcp
+ERROR    steerholm:gateway.py:1060 Could not open the admin channel at \\.\pipe\steerholm-test-fb7719058ac346f8925eb582cd29ddbc: AF_UNIX path too long
