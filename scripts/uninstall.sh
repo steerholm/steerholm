@@ -68,13 +68,15 @@ if [ -n "$PURGE" ]; then
     if [ "$OS" = Linux ]; then
         userdel steerholm 2>/dev/null || true
         groupdel steerholm 2>/dev/null || true
+        removed="the state, the environment file, and the steerholm account and group. The daemon's lines in the system journal stay"
     else
         rm -rf /Library/Logs/Steerholm
         dscl . -delete /Users/_steerholm 2>/dev/null || true
         dseditgroup -o delete steerholm 2>/dev/null || true
         dscacheutil -flushcache
+        removed="the state, the logs, the environment file, and the steerholm account and group"
     fi
-    info "Removed the state, the logs, the environment file, and the steerholm account and group."
+    info "Removed ${removed}."
 else
     info "Kept the state at ${STORE}. Remove it with: uninstall.sh --purge"
 fi
