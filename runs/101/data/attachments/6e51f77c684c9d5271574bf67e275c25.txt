@@ -1,0 +1,1 @@
+WARNING  steerholm.permissions:permissions.py:82 The regular expression '(' in a grant cannot be used (missing ), unterminated subpattern at position 0), so it matches nothing. Revoke the grant and grant a corrected pattern.
