@@ -1,9 +1,9 @@
 ---
-title: MCP Endpoint
+title: MCP endpoint
 description: Connect an MCP-capable agent to the Steerholm daemon.
 ---
 
-Steerholm exposes an MCP endpoint over HTTP — the MCP **Streamable HTTP** transport — directly from the daemon. An MCP-capable agent — the client you run, such as Claude Code — connects to `/mcp` and authenticates with an access key in the `Authorization` header. (At the protocol level the agent is the MCP client and Steerholm is the MCP server.)
+This page describes the one endpoint agents use: the daemon serves it over the MCP **Streamable HTTP** transport, and every agent connects to `/mcp` with its access key in the `Authorization` header.
 
 ## Endpoint
 
@@ -11,43 +11,31 @@ Steerholm exposes an MCP endpoint over HTTP — the MCP **Streamable HTTP** tran
 http://127.0.0.1:4767/mcp
 ```
 
-Use the host and port configured for `holm serve` if you changed the defaults.
+The system install always listens there. For a daemon of your own, use the port you gave `holm serve`.
 
 ## Authentication
 
-Every request must include a Bearer token:
+Every request must carry the agent's access key, sent as a Bearer token:
 
 ```http
 Authorization: Bearer steer_sk_XXXX
 ```
 
-The daemon resolves the agent from the Bearer token by checking it against stored key hashes. The caller does not declare which agent it is.
+The daemon resolves the agent from the access key by checking it against stored key hashes. The caller does not declare which agent it is.
 
-## Configuring the connection
+## Configuring your agent
 
-Configure your agent to use Steerholm as a Streamable HTTP server:
+Add Steerholm to your agent as a Streamable HTTP entry with the URL above and the
+`Authorization` header. [Add an agent](/guides/add-an-agent) has the setup for
+each agent.
 
-```json
-{
-  "mcpServers": {
-    "steerholm": {
-      "type": "http",
-      "url": "http://127.0.0.1:4767/mcp",
-      "headers": {
-        "Authorization": "Bearer steer_sk_XXXX"
-      }
-    }
-  }
-}
-```
-
-This keeps the admin CLI separate from agent access. Agents connect only to the MCP endpoint; users manage servers, agents, policies, and daemon lifecycle through the `holm` command.
+Agents use only this endpoint; you manage servers, agents, grants and the daemon with `holm`.
 
 ## HTTP statuses
 
 | Status | Meaning |
 |---|---|
-| `401` | Missing, malformed, or invalid Bearer token |
+| `401` | Missing, malformed, or invalid access key |
 | `404` | Unknown MCP session id |
 
-Authenticated policy denials are returned through MCP, not as HTTP auth failures. A refused tool call comes back as a tool result with `isError: true` and the reason as its text — a policy denial (`AUTHORIZATION_DENIED`) or a server that is down (`SERVER_UNAVAILABLE`). See [Error codes](/concepts/error-codes) for both forms.
+Authenticated policy denials are returned through MCP, not as HTTP auth failures. A refused tool call comes back as a tool result with `isError: true` and the reason as its text — a policy denial (`AUTHORIZATION_DENIED`) or a server that is down (`SERVER_UNAVAILABLE`). See [Error codes](/reference/error-codes) for both forms.

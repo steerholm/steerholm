@@ -10,16 +10,70 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ## [Unreleased]
 
+Steerholm now installs once per machine, as system services, instead of per
+user. Installing or updating moves a per-user install into it: see
+[Moving from a per-user install](https://docs.steerholm.ai/getting-started/installation#moving-from-a-per-user-install).
+
 ### Added
 
+- A system install: the daemon runs as a service under an account of its own
+  (`steerholm` on Linux, `_steerholm` on macOS, `NT SERVICE\Steerholm` on
+  Windows), starts at boot whether or not anyone is signed in, and restarts if
+  it crashes. A second service, the spawner, starts each stdio server as the
+  account that added it.
+- The `steerholm` group: its members can use Steerholm, and the install adds
+  the person who ran it. Anyone else is refused.
+- Installing or updating from a per-user install (0.1.2 and earlier) stops and
+  removes the person's own daemon and moves their servers, agents, keys and
+  grants into the system install, keeping their old folder as
+  `….imported`. Agents whose keys were in the OS keyring are named, to reissue
+  with `holm rotate agent`.
+- `holm update config` and `holm update set --check on|off`: whether `holm`
+  looks for new releases once a day, for everyone on the machine.
+  `STEERHOLM_NO_UPDATE_CHECK=1` still turns it off for one person.
+- The daemon's environment file (`/etc/steerholm/environment`, or
+  `%ProgramData%\Steerholm\environment` on Windows), where you set a proxy for
+  its connections to remote servers.
+- The daemon trusts the OS's certificate store, so a root certificate a
+  company or an antivirus installed is trusted with nothing to set.
+- A [Security model](https://docs.steerholm.ai/concepts/security-model) page,
+  and `SECURITY.md` for reporting vulnerabilities.
 - Servers and agents record their owner: the account that added them, shown by
   `holm list` and `holm show`. A server runs as its owner. Existing ones get the
-  account they ran as. `holm add server` run as root is refused.
+  account they ran as. Root, SYSTEM, LocalService and NetworkService
+  cannot add servers, and other system accounts cannot add servers that run a command.
 
 ### Changed
 
-- On Windows the daemon's `daemon.log` is rotated (10 MB, three kept) and
-  also holds output that went nowhere before, tracebacks included.
+- The install scripts, `holm update`, `holm start` and `holm stop` need an
+  administrator: they ask for `sudo`, or a UAC prompt on Windows. The install
+  is now `curl -fsSL https://steerholm.ai/install.sh | sudo bash`, or on
+  Windows `irm https://steerholm.ai/install.ps1 | iex` in PowerShell as an
+  administrator.
+- The state is in the system install's folder, readable only by the daemon's
+  account: `/var/lib/steerholm`, `/Library/Application Support/Steerholm`, or
+  `%ProgramData%\Steerholm\state`. The CLI's update check is cached per person
+  in their cache folder.
+- The daemon's log: `sudo journalctl -u steerholm` on Linux,
+  `/Library/Logs/Steerholm` on macOS, `%ProgramData%\Steerholm\logs` on
+  Windows. On macOS and Windows it is rotated (10 MB, three kept) and also
+  holds output that went nowhere before, tracebacks included.
+- `holm status` says the same on every OS and exits with the LSB codes: 0
+  running; 1 failed, restarting, or running but not answering; 3 not running
+  (was 0); 4 when you may not use Steerholm.
+- The uninstall scripts keep the state, the logs, the environment file, the
+  daemon's account (on Linux and macOS) and the `steerholm` group; `--purge` (`-Purge` on Windows)
+  removes them too, apart from Linux's logs, which are in the systemd journal.
+- With `STEERHOLM_CONFIG_DIR` set, the CLI talks to the daemon serving that
+  folder (`holm serve`), even beside the system install, and `holm start`,
+  `holm stop` and `holm update` refuse to run (`--check` still works). Unset it
+  to use the system install. On Windows, while the system install's daemon
+  runs, commands with it set refuse.
+- A stdio server runs as its owner whether or not they're signed in, so it
+  can't use what exists only in a sign-in (the macOS Keychain, Windows
+  Credential Manager, a running ssh-agent, Windows network sign-in): give those
+  with `--env` or a file.
+- On Windows, a Microsoft Entra ID account cannot add a server with a command.
 - A stdio server starts with a defined environment instead of the daemon's
   whole one: the account variables the MCP SDK passes on (`HOME`, `USER`,
   `PATH`, ...), read when it starts — from your login shell on Linux and macOS,
@@ -27,8 +81,8 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
   variable it needs with `--env`. A server that used another variable from
   your environment needs it given with `--env`.
 - Every `holm` command that reads or changes servers, agents, grants or the
-  audit log goes to the running daemon, over a local channel only your account
-  can use, and the daemon applies a change as part of the request. With the
+  audit log goes to the running daemon, over a local channel only members of
+  the `steerholm` group can use, and the daemon applies a change as part of the request. With the
   daemon stopped they say so and change nothing; before, they read and wrote
   the files directly and a change applied when the daemon next started.
 - `holm log --follow` gets each decision from the daemon as it is recorded,
@@ -46,6 +100,9 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ### Removed
 
+- The per-user install: the systemd user service, the launchd agent and the
+  Windows logon task, and `holm` in `~/.local/bin` or
+  `%LOCALAPPDATA%\steerholm\bin`.
 - `holm migrate`, which the installers used to run. The daemon does it.
 - The `control-token` file and the daemon's HTTP control route. The CLI reaches
   the daemon over the local channel instead; the daemon deletes a token left by
@@ -83,7 +140,7 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 - A call to a tool on a server the agent is not granted is logged with that as
   the reason, naming the server; it was logged as "not found". The agent is told
   only that it has no such tool.
-- `--tool` patterns follow the same glob rule as argument policies, so `*` no
+- `--tool` patterns follow the same glob rule as argument constraints, so `*` no
   longer matches `/` in a tool name.
 - `holm grant` refuses an agent whose policy file cannot be read, instead of
   writing a new policy over it that held only the new grant and dropped the

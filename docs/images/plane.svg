@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="596" viewBox="0 0 960 596" role="img" aria-labelledby="t d">
+<title id="t">Steerholm: one plane</title>
+<desc id="d">Agents and the MCP servers that connect resources, all on the Steerholm plane. Each agent acts on a resource only by the rules granted to it; one agent's rules on one resource are shown below.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0d22"/><stop offset="1" stop-color="#141433"/></linearGradient>
+<pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0V34" fill="none" stroke="#ffffff" stroke-opacity="0.04"/></pattern>
+<radialGradient id="halo" cx="0.5" cy="0.5" r="0.6"><stop offset="0" stop-color="#4547a6" stop-opacity="0.24"/><stop offset="1" stop-color="#4547a6" stop-opacity="0"/></radialGradient>
+<clipPath id="card"><rect width="960" height="596" rx="18"/></clipPath>
+</defs>
+<g clip-path="url(#card)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace">
+<rect width="960" height="596" fill="url(#bg)"/>
+<rect width="960" height="468" fill="url(#grid)"/>
+<ellipse cx="480" cy="234" rx="430" ry="220" fill="url(#halo)"/>
+<g stroke="#34d399" stroke-width="2" fill="none" opacity="0.8"><path d="M16 32V16h18"/><path d="M944 16h-18M944 16v18"/><path d="M16 436V452H34"/><path d="M944 436V452H926"/></g>
+<g fill="none" stroke-linecap="round"><path d="M150 106 C 375.1 106 460.9 120 686 120" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M150 106 C 429.7 106 536.3 232 816 232" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M120 232 C 357.7 232 448.3 120 686 120" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M120 232 C 412.3 232 523.7 232 816 232" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M158 344 C 326.84 344 391.16 418 560 418" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M158 344 C 401.6 344 494.4 352 738 352" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M258 420 C 384.84 420 433.16 418 560 418" stroke="#34d399" stroke-width="1.5" opacity="0.4"/><path d="M150 106 C 396.96 106 491.04 352 738 352" stroke="#34d399" stroke-width="2.6"/></g>
+<g><circle cx="418" cy="113" r="4.4" fill="#0e1f1a" stroke="#34d399" stroke-width="1.6"/><circle cx="483" cy="169" r="4.4" fill="#0e1f1a" stroke="#34d399" stroke-width="1.6"/><circle cx="403" cy="176" r="4.4" fill="#0e1f1a" stroke="#34d399" stroke-width="1.6"/><circle cx="468" cy="232" r="4.4" fill="#0e1f1a" stroke="#34d399" stroke-width="1.6"/><circle cx="359" cy="381" r="4.4" fill="#0e1f1a" stroke="#34d399" stroke-width="1.6"/><circle cx="409" cy="419" r="4.4" fill="#0e1f1a" stroke="#34d399" stroke-width="1.6"/>
+<circle cx="444" cy="229" r="11" fill="#0e1f1a" stroke="#34d399" stroke-width="2"/><path d="M439.4 229l3.1 3.1 6.2-6.2" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<svg x="30" y="18" width="75" height="20" viewBox="0 0 166 44">
+  
+  <g
+     id="text2"
+     style="fill:#eceafc">
+    <path
+       d="m 11.208,30.442 q -2.346,0 -3.842,-0.408 Q 5.904,29.66 5.326,29.388 L 6.108,25.92 q 0.986,0.374 2.278,0.714 1.292,0.34 2.822,0.34 1.564,0 2.312,-0.374 0.782,-0.374 0.782,-1.36 0,-0.578 -0.374,-0.986 -0.34,-0.408 -1.088,-0.782 -0.748,-0.408 -1.938,-0.85 -1.496,-0.578 -2.652,-1.224 -1.156,-0.68 -1.836,-1.7 -0.646,-1.054 -0.646,-2.686 0,-1.632 0.816,-2.788 0.816,-1.19 2.312,-1.836 1.496,-0.646 3.57,-0.646 1.7,0 3.094,0.306 1.394,0.306 2.176,0.612 l -0.782,3.366 q -0.748,-0.306 -1.768,-0.544 -1.02,-0.272 -2.482,-0.272 -1.258,0 -2.006,0.408 -0.748,0.408 -0.748,1.292 0,0.544 0.272,0.952 0.272,0.408 0.952,0.782 0.68,0.34 1.87,0.782 1.972,0.714 3.162,1.496 1.224,0.748 1.768,1.768 0.544,1.02 0.544,2.55 0,1.7 -0.85,2.89 -0.85,1.156 -2.516,1.734 -1.632,0.578 -3.944,0.578 z"
+       id="path30" />
+    <path
+       d="m 27.83341,30.408 q -2.584,0 -4.046,-0.918 -1.462,-0.918 -2.04,-2.584 -0.578,-1.666 -0.578,-4.012 V 7.526 l 4.216,-0.68 v 5.372 h 6.358 v 3.502 h -6.358 v 7.208 q 0,1.326 0.306,2.21 0.306,0.85 0.986,1.258 0.68,0.374 1.768,0.374 0.986,0 1.836,-0.204 0.884,-0.204 1.53,-0.442 l 0.646,3.298 q -0.782,0.374 -1.938,0.68 -1.122,0.306 -2.686,0.306 z"
+       id="path32" />
+    <path
+       d="m 42.555782,30.442 q -3.196,0 -5.236,-1.19 -2.006,-1.224 -2.992,-3.332 -0.986,-2.108 -0.986,-4.726 0,-3.128 1.19,-5.236 1.224,-2.108 3.094,-3.162 1.904,-1.054 4.012,-1.054 2.448,0 4.216,1.02 1.768,0.986 2.72,2.992 0.952,2.006 0.952,4.998 0,0.374 -0.034,0.85 0,0.442 -0.034,0.816 h -11.764 q 0.17,2.04 1.496,3.196 1.36,1.156 3.876,1.156 1.496,0 2.754,-0.272 1.258,-0.272 2.006,-0.612 l 0.578,3.468 q -0.68,0.374 -2.346,0.714 -1.632,0.374 -3.502,0.374 z m -4.828,-11.016 h 7.684 q -0.034,-1.156 -0.442,-2.074 -0.408,-0.952 -1.224,-1.496 -0.782,-0.578 -2.04,-0.578 -1.258,0 -2.108,0.612 -0.85,0.578 -1.326,1.53 -0.442,0.918 -0.544,2.006 z"
+       id="path34" />
+    <path
+       d="m 60.915176,30.442 q -3.196,0 -5.236,-1.19 -2.006,-1.224 -2.992,-3.332 -0.986,-2.108 -0.986,-4.726 0,-3.128 1.19,-5.236 1.224,-2.108 3.094,-3.162 1.904,-1.054 4.012,-1.054 2.448,0 4.216,1.02 1.768,0.986 2.72,2.992 0.952,2.006 0.952,4.998 0,0.374 -0.034,0.85 0,0.442 -0.034,0.816 h -11.764 q 0.17,2.04 1.496,3.196 1.36,1.156 3.876,1.156 1.496,0 2.754,-0.272 1.258,-0.272 2.006,-0.612 l 0.578,3.468 q -0.68,0.374 -2.346,0.714 -1.632,0.374 -3.502,0.374 z m -4.828,-11.016 h 7.684 q -0.034,-1.156 -0.442,-2.074 -0.408,-0.952 -1.224,-1.496 -0.782,-0.578 -2.04,-0.578 -1.258,0 -2.108,0.612 -0.85,0.578 -1.326,1.53 -0.442,0.918 -0.544,2.006 z"
+       id="path36" />
+    <path
+       d="M 70.978574,30 V 13.102 q 1.19,-0.442 2.924,-0.85 1.768,-0.408 4.012,-0.408 0.612,0 1.36,0.102 0.782,0.068 1.496,0.204 0.714,0.136 1.156,0.306 l -0.714,3.536 q -0.578,-0.17 -1.462,-0.34 -0.884,-0.17 -2.04,-0.17 -0.748,0 -1.496,0.136 -0.714,0.102 -1.02,0.204 V 30 Z"
+       id="path38" />
+    <path
+       d="M 83.727994,30 V 4.296 l 4.216,-0.68 v 8.772 q 0.68,-0.238 1.564,-0.408 0.884,-0.17 1.768,-0.17 2.856,0 4.454,1.054 1.598,1.02 2.244,2.856 0.68,1.836 0.68,4.25 V 30 h -4.25 v -9.384 q 0,-1.87 -0.34,-2.992 -0.306,-1.156 -1.088,-1.666 -0.782,-0.51 -2.176,-0.51 -0.51,0 -1.088,0.102 -0.544,0.068 -1.02,0.204 -0.442,0.102 -0.748,0.17 V 30 Z"
+       id="path40" />
+  </g>
+  <g
+     id="text4"
+     style="fill:#eceafc">
+    <path
+       d="m 132.874,30.34 q -2.482,-0.068 -3.876,-0.714 -1.394,-0.68 -1.938,-1.938 -0.544,-1.258 -0.544,-3.094 V 4.296 l 4.25,-0.68 V 23.88 q 0,1.428 0.51,2.108 0.544,0.68 2.21,0.85 z"
+       id="path43" />
+    <path
+       d="M 135.24202,30 V 12.83 q 1.224,-0.34 3.094,-0.68 1.904,-0.34 4.046,-0.34 1.836,0 3.026,0.51 1.224,0.476 2.006,1.258 0.612,-0.442 1.428,-0.816 0.85,-0.408 1.87,-0.68 1.02,-0.272 2.04,-0.272 2.822,0 4.284,1.054 1.496,1.02 2.04,2.856 0.578,1.836 0.578,4.25 V 30 h -4.216 v -9.384 q 0,-1.836 -0.306,-2.958 -0.272,-1.156 -0.986,-1.666 -0.68,-0.544 -1.938,-0.544 -0.612,0 -1.224,0.17 -0.578,0.136 -1.088,0.374 -0.476,0.238 -0.782,0.442 0.238,0.816 0.34,1.768 0.102,0.918 0.102,1.972 V 30 h -4.216 v -9.384 q 0,-1.836 -0.306,-2.958 -0.272,-1.156 -0.986,-1.666 -0.714,-0.544 -1.972,-0.544 -0.544,0 -1.054,0.034 -0.476,0.034 -0.884,0.102 -0.374,0.068 -0.68,0.136 V 30 Z"
+       id="path45" />
+  </g>
+  <g
+     stroke="#eceafc"
+     stroke-width="2.2"
+     stroke-linecap="round"
+     id="g18">
+    <path
+       id="circle6"
+       d="m 121.03,19.5 a 8.5,8.5 0 0 1 -8.5,8.5 8.5,8.5 0 0 1 -8.5,-8.5 8.5,8.5 0 0 1 8.5,-8.5 8.5,8.5 0 0 1 8.5,8.5 z" />
+    <path
+       id="line8"
+       d="M 112.53,19.5 122.06,14" />
+    <path
+       id="line10"
+       d="m 112.53,19.5 9.53,5.5" />
+    <path
+       id="line12"
+       d="m 112.53,19.5 v 11" />
+    <path
+       id="line14"
+       d="M 112.53,19.5 103,25" />
+    <path
+       id="line16"
+       d="M 112.53,19.5 103,14" />
+  </g>
+  <line
+     x1="112.53"
+     y1="19.5"
+     x2="112.53"
+     y2="8.5"
+     stroke="#10b981"
+     stroke-width="2.2"
+     stroke-linecap="round"
+     id="line20" />
+  <circle
+     cx="112.53"
+     cy="19.5"
+     r="2.7"
+     fill="#eceafc"
+     id="circle22" />
+</svg>
+<text x="115" y="32" fill="#7f82c4" font-size="12" letter-spacing="1.3">// ACTION PLANE</text>
+<rect x="83.8" y="89.3" width="132" height="33" rx="10" fill="#191937" stroke="#6f74e6"/><circle cx="97.3" cy="105.8" r="3.5" fill="#8f93f0"/><text x="108.8" y="110.0" fill="#e9eafc" font-size="13" font-weight="600">coding-agent</text><rect x="54.0" y="215.6" width="132" height="33" rx="10" fill="#191937" stroke="#6f74e6"/><circle cx="67.5" cy="232.1" r="3.5" fill="#8f93f0"/><text x="79.0" y="236.3" fill="#e9eafc" font-size="13" font-weight="600">review-agent</text><rect x="92.4" y="327.5" width="132" height="33" rx="10" fill="#191937" stroke="#6f74e6"/><circle cx="105.9" cy="344.0" r="3.5" fill="#8f93f0"/><text x="117.4" y="348.2" fill="#e9eafc" font-size="13" font-weight="600">ci-agent</text><rect x="192.2" y="403.3" width="132" height="33" rx="10" fill="#191937" stroke="#6f74e6"/><circle cx="205.7" cy="419.8" r="3.5" fill="#8f93f0"/><text x="217.2" y="424.0" fill="#e9eafc" font-size="13" font-weight="600">ops-agent</text>
+<rect x="620.4" y="103.3" width="132" height="33" rx="10" fill="#0f2622" stroke="#2ea882"/><circle cx="633.9" cy="119.8" r="3.5" fill="#34d399"/><text x="645.4" y="124.0" fill="#d7f5ea" font-size="13" font-weight="600">filesystem</text><rect x="750.0" y="215.6" width="132" height="33" rx="10" fill="#0f2622" stroke="#2ea882"/><circle cx="763.5" cy="232.1" r="3.5" fill="#34d399"/><text x="775.0" y="236.3" fill="#d7f5ea" font-size="13" font-weight="600">git</text><rect x="672.2" y="335.5" width="132" height="33" rx="10" fill="#0f2622" stroke="#2ea882"/><circle cx="685.7" cy="352.0" r="3.5" fill="#34d399"/><text x="697.2" y="356.2" fill="#d7f5ea" font-size="13" font-weight="600">database</text><rect x="493.7" y="401.4" width="132" height="33" rx="10" fill="#0f2622" stroke="#2ea882"/><circle cx="507.2" cy="417.9" r="3.5" fill="#34d399"/><text x="518.7" y="422.1" fill="#d7f5ea" font-size="13" font-weight="600">shell</text>
+<line x1="0" y1="468" x2="960" y2="468" stroke="#ffffff" stroke-opacity="0.09"/>
+<text x="16" y="496" font-size="15" font-weight="700"><tspan fill="#34d399">▸</tspan><tspan dx="8" fill="#e9eafc">coding-agent</tspan><tspan dx="8" fill="#6f72b0" font-weight="400">→</tspan><tspan dx="8" fill="#8fe6c8">database</tspan></text>
+<line x1="16" y1="508" x2="944" y2="508" stroke="#ffffff" stroke-opacity="0.08"/>
+<text x="18" y="526" font-size="13"><tspan fill="#8f92cc" letter-spacing="1.3">GRANTS</tspan><tspan dx="10" fill="#9db8ad">(reaches 2/3 available tools)</tspan></text>
+<rect x="18" y="536" width="24" height="17" rx="4" fill="#34d399" fill-opacity="0.14"/><text x="30" y="549" fill="#34d399" font-size="11" font-weight="700" text-anchor="middle">R</text>
+<text x="52" y="550" font-size="14"><tspan fill="#e9eafc">query</tspan><tspan x="140" fill="#7fb0d8">sql=re:^SELECT</tspan></text>
+<rect x="18" y="561" width="24" height="17" rx="4" fill="#f0b45a" fill-opacity="0.14"/><text x="30" y="574" fill="#f0b45a" font-size="11" font-weight="700" text-anchor="middle">W</text>
+<text x="52" y="575" font-size="14"><tspan fill="#e9eafc">execute</tspan><tspan x="140" fill="#7fb0d8">sql=re:^INSERT</tspan></text>
+</g>
+</svg>

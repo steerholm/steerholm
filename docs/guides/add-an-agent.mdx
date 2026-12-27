@@ -1,19 +1,19 @@
 ---
 title: Add an agent
-description: Register an agent, point it at Steerholm, and verify it's connected.
+description: Add an agent, point it at Steerholm, and verify it's connected.
 ---
 
-Adding an MCP-capable agent (Claude Code, VS Code, Cursor, OpenCode, etc.) to
-Steerholm is two steps: **register it** to get its access key, then **point it at
+Adding an MCP-capable agent (Claude Code, Codex, VS Code, Cursor, OpenCode,
+Goose, LM Studio, and others) to Steerholm is two steps: **add it** to get its access key, then **point it at
 Steerholm**. From then on it acts on the action plane as that agent, and every
 request is checked against its policy before anything reaches a resource.
 
 <Note>
   An agent sees no tools until you also **grant** it access — that's a separate
-  step, covered in [Managing access](/guides/managing-access).
+  step, covered in [Grant access](/guides/grant-access).
 </Note>
 
-## 1. Register the agent
+## 1. Add the agent
 
 ```bash
 holm add agent my-agent
@@ -35,7 +35,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
 
 <Tabs>
   <Tab title="Claude Code">
-    Add the server with the CLI. Run this from your project — it writes to the
+    Add the `steerholm` entry with the CLI. Run this from your project — it writes to the
     project's local scope by default; add `--scope user` to make it available in
     every project:
 
@@ -44,8 +44,9 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
       --header "Authorization: Bearer steer_sk_..."
     ```
 
-    To share the server with a team, commit an `.mcp.json` at your project root
-    instead:
+    To keep it with the project, use an `.mcp.json` at your project root
+    instead, with the key read from an environment variable so it stays out of
+    version control. Each person adds their own agent and sets their own key:
 
     ```json
     {
@@ -54,7 +55,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
           "type": "http",
           "url": "http://127.0.0.1:4767/mcp",
           "headers": {
-            "Authorization": "Bearer steer_sk_..."
+            "Authorization": "Bearer ${STEERHOLM_KEY}"
           }
         }
       }
@@ -68,29 +69,29 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
   </Tab>
 
   <Tab title="VS Code (Copilot)">
-    Put the config in `.vscode/mcp.json` in your workspace (or your user profile
-    via the **MCP: Open User Configuration** command). The top-level key is
-    `servers`:
+    Put the config in `.mcp.json` at your workspace root, or in
+    `~/.copilot/mcp-config.json` for every workspace. The top-level key is
+    `mcpServers`:
 
     ```json
     {
-      "servers": {
+      "mcpServers": {
         "steerholm": {
           "type": "http",
           "url": "http://127.0.0.1:4767/mcp",
           "headers": {
-            "Authorization": "Bearer steer_sk_..."
-          }
+            "Authorization": "Bearer ${STEERHOLM_KEY}"
+          },
+          "tools": ["*"]
         }
       }
     }
     ```
 
-    MCP tools are available in Copilot Chat's **Agent** mode. To avoid committing
-    the key, replace the header value with an input reference such as
-    `Bearer ${input:steerholm-key}` and let VS Code prompt for it once. See the
-    [VS Code MCP docs](https://code.visualstudio.com/docs/copilot/customization/mcp-servers)
-    for the input-prompt syntax.
+    VS Code reads the key from the `STEERHOLM_KEY` environment variable, which
+    keeps it out of the file. Select **Copilot** in the chat's **Session Target**
+    dropdown to use the tools. See the
+    [VS Code MCP configuration reference](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration).
   </Tab>
 
   <Tab title="Cursor">
@@ -112,22 +113,83 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
 
     Cursor resolves `${env:VAR}` inside `headers`, so you can keep the key out of
     the file with `"Authorization": "Bearer ${env:STEERHOLM_KEY}"`. See the
-    [Cursor MCP docs](https://cursor.com/docs/mcp).
+    [MCP docs](https://docs.grok.com/build/agents-window/mcp) (Cursor is now
+    Grok Build).
   </Tab>
 
   <Tab title="OpenCode">
     Put the config in `opencode.json` at your project root (or the global
-    `~/.config/opencode/opencode.json`). Remote servers live under the `mcp` key
+    `~/.config/opencode/opencode.json`). Remote servers go under `mcp.servers`
     with `"type": "remote"`:
 
     ```json
     {
       "$schema": "https://opencode.ai/config.json",
       "mcp": {
+        "servers": {
+          "steerholm": {
+            "type": "remote",
+            "url": "http://127.0.0.1:4767/mcp",
+            "oauth": false,
+            "headers": {
+              "Authorization": "Bearer {env:STEERHOLM_KEY}"
+            }
+          }
+        }
+      }
+    }
+    ```
+
+    OpenCode reads the key from the `STEERHOLM_KEY` environment variable
+    (`{env:NAME}`). `"oauth": false` stops it trying OAuth, which Steerholm
+    doesn't use. See the [OpenCode MCP docs](https://opencode.ai/docs/mcp-servers/).
+  </Tab>
+  <Tab title="Codex">
+    The Codex CLI, its IDE extension and the ChatGPT desktop app share one config:
+    `~/.codex/config.toml` (or `.codex/config.toml` in a project you trust):
+
+    ```toml
+    [mcp_servers.steerholm]
+    url = "http://127.0.0.1:4767/mcp"
+    bearer_token_env_var = "STEERHOLM_KEY"
+    ```
+
+    Codex sends the value of the `STEERHOLM_KEY` environment variable as
+    `Authorization: Bearer …`, which keeps the key out of the file. To put it in
+    the file instead, use
+    `http_headers = { "Authorization" = "Bearer steer_sk_..." }`. See the
+    [Codex MCP docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+  </Tab>
+
+  <Tab title="Goose">
+    Add it to Goose's config file, `~/.config/goose/config.yaml`
+    (`%APPDATA%\Block\goose\config\config.yaml` on Windows), under `extensions`:
+
+    ```yaml
+    extensions:
+      steerholm:
+        type: streamable_http
+        name: steerholm
+        uri: http://127.0.0.1:4767/mcp
+        enabled: true
+        timeout: 300
+        headers:
+          Authorization: "Bearer steer_sk_..."
+    ```
+
+    The desktop app and the CLI share it. See the
+    [Goose config docs](https://goose-docs.ai/docs/guides/config-files).
+  </Tab>
+
+  <Tab title="LM Studio">
+    LM Studio 0.3.17 (b10) or later. In the right sidebar's **Program** tab, choose
+    **Install → Edit mcp.json** and add:
+
+    ```json
+    {
+      "mcpServers": {
         "steerholm": {
-          "type": "remote",
           "url": "http://127.0.0.1:4767/mcp",
-          "enabled": true,
           "headers": {
             "Authorization": "Bearer steer_sk_..."
           }
@@ -136,29 +198,66 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     }
     ```
 
-    OpenCode supports `{env:VAR}` substitution in `headers`, so you can write
-    `"Authorization": "Bearer {env:STEERHOLM_KEY}"`. See the
-    [OpenCode MCP docs](https://opencode.ai/docs/mcp-servers/).
+    See the [LM Studio MCP docs](https://lmstudio.ai/docs/app/mcp).
+  </Tab>
+
+  <Tab title="Cherry Studio">
+    In **Settings → MCP → MCP Servers**, choose **Add → Import from JSON** and
+    paste:
+
+    ```json
+    {
+      "mcpServers": {
+        "steerholm": {
+          "type": "streamableHttp",
+          "baseUrl": "http://127.0.0.1:4767/mcp",
+          "headers": {
+            "Authorization": "Bearer steer_sk_..."
+          }
+        }
+      }
+    }
+    ```
+
+    Cherry Studio exports a server's headers as they are, key included: don't
+    share an export.
+  </Tab>
+
+  <Tab title="Open WebUI">
+    An Open WebUI administrator adds it in **Settings → Integrations** (admin
+    section): in **Tools**, next to **Connectors**, click **+** and choose
+    **MCP**, then set:
+
+    - **Type**: MCP (Streamable HTTP)
+    - **URL**: `http://127.0.0.1:4767/mcp`
+    - **Auth**: Bearer, with the key `steer_sk_...` (Open WebUI adds `Bearer`)
+    - **Connection ID**: a name of your choice, such as `steerholm`
+
+    Click **Verify Connection**, then **Save**, and switch it on in a chat under
+    **+ → Tools**. Open WebUI's server makes the
+    connection, so it has to run on the machine Steerholm runs on, not in a
+    container: inside one, `127.0.0.1` is the container itself. See the
+    [Open WebUI MCP docs](https://docs.openwebui.com/features/tools/mcp).
   </Tab>
 </Tabs>
 
 <Note>
-  Steerholm binds to loopback over plain HTTP. Use the host and port from
-  `holm serve` if you changed the defaults.
+  Steerholm listens on `127.0.0.1:4767`, loopback only, over plain HTTP. For a
+  daemon of your own, use the port you gave `holm serve`.
 </Note>
 
 ## 3. Verify
 
-From Steerholm's side, confirm the agent is registered and holds a key:
+From Steerholm's side, confirm the agent exists and holds a key:
 
 ```bash
 holm show agent my-agent
 ```
 
-In the agent itself, the Steerholm connection should come up **connected**, with no
+In the agent itself, the `steerholm` entry should show as **connected**, with no
 auth error. It lists only the tools its policy allows — so a freshly added agent
 with no grants connects successfully but sees nothing yet. Grant it a server (see
-[Managing access](/guides/managing-access)) and its tools appear.
+[Grant access](/guides/grant-access)) and its tools appear.
 
 If the agent reports an authentication or connection error, head to
 [Troubleshooting](/guides/troubleshooting).

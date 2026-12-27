@@ -3,6 +3,9 @@ title: One plane
 description: Where your agents act on your resources, and where you control what they do.
 ---
 
+This page explains the model behind Steerholm: one plane where your agents act
+on your resources and where you control what they do.
+
 Your agents work on **one plane**: Steerholm. Your resources — files,
 repositories, databases, services — are connected to it. Your agents act on the
 plane; you control their actions on it, through policies. That is what *an action plane for your agents, a control
@@ -10,11 +13,11 @@ plane for you* means — not two systems, but two faces of the same one.
 
 ## Everything on one plane
 
-- **Resources** are connected to the plane by their MCP servers — small connector
-  programs that give agents tools for them. The plane runs those connections: it
-  starts the ones it launches and connects to remote ones, keeps them up, and
-  restarts one when you change it.
-- **Agents** join the plane: each is registered with an access key and the rules
+- **Resources** are connected to the plane by their MCP servers — programs you run,
+  like any software you install, that give agents tools for them. The plane starts the ones you add with a
+  command, as you, and connects to remote ones, keeps them up, and restarts one
+  when you change it.
+- **Agents** join the plane: each is added with an access key and the rules
   you grant it. Whatever an agent does with your resources, it does on the plane,
   and only as far as you granted.
 
@@ -42,9 +45,9 @@ Your rules apply on the same plane, to the same actions, at the moment they happ
 ## Why one plane
 
 Control isn't a separate system watching from the side — it is part of the plane
-where the action happens. A grant is a governed connection between an agent and a
-resource on the plane: the agent's way to that resource and your rules for it are
-one and the same, so nothing reaches a resource around them.
+where the action happens. Your grants for an agent on a resource are its rules there: the agent
+can use that resource only as they say, so nothing reaches a resource around
+them.
 
-For how the plane carries a call from an agent to a resource's MCP server, see
+For how an agent's call reaches a resource's MCP server, see
 [Architecture](/concepts/architecture).

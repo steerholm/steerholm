@@ -1,13 +1,17 @@
 ---
 title: Quickstart
-description: Get from zero to a policy-controlled agent in 2 minutes.
+description: Get from a fresh install to an agent that can only do what you allow.
 ---
 
-These five steps take you from a fresh install to an agent that can only reach what
-you allow — a resource to reach, an agent to authorize, and your rules between
-them. [Install Steerholm](/getting-started/installation) first if you haven't —
-it starts the daemon, which every step below goes through (`holm status` should
-say it is running).
+These five steps take you from a fresh install to an agent that can only do what
+you allow: a resource, an agent, and your rules between them.
+
+Before you start:
+
+- [Steerholm is installed](/getting-started/installation), and `holm status` says
+  `Daemon is running.`
+- [uv](https://docs.astral.sh/uv/) is installed: step 1 runs the git MCP server
+  with `uvx`.
 
 ## 1. Connect a resource
 
@@ -17,15 +21,25 @@ holm add server git --command "uvx mcp-server-git"
 
 This connects your git repositories to the plane through the
 [git MCP server](https://github.com/modelcontextprotocol/servers/tree/main/src/git) —
-structured git tools (history, diffs, commits) your agent can't get from a plain
-shell. It runs via `uvx`, which ships with [uv](https://docs.astral.sh/uv/). For
-remote servers and more, see [Add a server](/guides/add-a-server).
+structured git tools (history, diffs, commits). For remote servers and more, see
+[Connect a resource](/guides/connect-a-resource).
+
+Confirm it's running and see the tools it gives:
+
+```bash
+holm show server git
+```
+
+It shows `starting` until it is up — the first time, `uvx` downloads the server
+first, which can take a little while.
 
 ## 2. Add an agent
 
 ```bash
 holm add agent my-agent
 ```
+
+It prints an access key starting `steer_sk_`. You'll paste it in step 4.
 
 <Warning>
   Save the access key — it's shown only once.
@@ -41,40 +55,24 @@ holm grant my-agent git \
 This lets `my-agent` read commit history (`git_log`) — but only for repos under
 `/home/user/projects/`. Every other tool (`git_commit`, `git_reset`, …) is denied
 by default, so the agent can inspect history but structurally cannot change it.
+Replace `/home/user/projects` with your own folder. More on granting is in
+[Grant access](/guides/grant-access).
 
-## 4. Connect your agent
+## 4. Point your agent at Steerholm
 
-Point your agent at the endpoint, with the access key as the Bearer token. For
-example, Claude Code's `.mcp.json`:
+Add Steerholm to your agent with its access key as the Bearer token. For example,
+in Claude Code, from your project:
 
-```json
-{
-  "mcpServers": {
-    "steerholm": {
-      "type": "http",
-      "url": "http://127.0.0.1:4767/mcp",
-      "headers": {
-        "Authorization": "Bearer steer_sk_..."
-      }
-    }
-  }
-}
+```bash
+claude mcp add --transport http steerholm http://127.0.0.1:4767/mcp \
+  --header "Authorization: Bearer steer_sk_..."
 ```
 
-Each client stores this differently — see [Add an agent](/guides/add-an-agent) for
+Each agent stores this differently — see [Add an agent](/guides/add-an-agent) for
 VS Code, Cursor, and OpenCode. The agent sees only the servers and tools its policy
 allows.
 
 ## 5. Verify it works
-
-Confirm the server is running and see the tools it exposes:
-
-```bash
-holm show server git
-```
-
-It shows `starting` until it is up — the first time, `uvx` downloads the server
-first, which can take a little while.
 
 Your agent should now list the tools its policy allows. If none appear,
 see [Troubleshooting](/guides/troubleshooting).
@@ -91,9 +89,9 @@ holm log --follow    # watch them as they happen
 ```
 Agent sends: call_tool("git_log", {"repo_path": "/home/user/projects/app"})
   → the agent sends an HTTP request to http://127.0.0.1:4767/mcp
-  → daemon resolves the agent from the Bearer token
+  → daemon resolves the agent from its access key
   → daemon checks policy: git allowed, git_log granted, repo_path matches /home/user/projects/**
-  → forwards to the git MCP server
+  → calls git_log on the git MCP server
   → returns the commit log to the agent
 ```
 
@@ -108,3 +106,12 @@ Agent sends: call_tool("git_commit", {"repo_path": "/home/user/projects/app", "m
 
 Both outcomes are recorded. `holm log --status denied` shows the refusal above,
 with the reason that produced it — see the [audit log](/reference/audit-log).
+
+## Next steps
+
+- [Connect a resource](/guides/connect-a-resource): remote servers, environment
+  variables, and changing a server.
+- [Add an agent](/guides/add-an-agent): setup for each agent.
+- [Grant access](/guides/grant-access): grant, revoke, and see who can reach
+  what.
+- [One plane](/concepts/one-plane): how it fits together.

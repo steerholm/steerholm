@@ -1,18 +1,20 @@
 ---
-title: Managing access
-description: Grant, revoke, and audit which servers and tools each agent can reach.
+title: Grant access
+description: Grant, revoke, and audit what each agent can do on your resources.
 ---
 
-Access in Steerholm is the set of **grants** connecting an agent to the servers and
-tools it may use. An agent starts with none — it can reach nothing until you grant
-it. This guide covers wiring and auditing those connections, once an agent and a
-server both exist ([add an agent](/guides/add-an-agent),
-[add a server](/guides/add-a-server)).
+Access in Steerholm is the set of **grants** that let an agent use a resource's
+tools, through its MCP server. An agent starts with none — it can reach nothing until you grant
+it. This guide covers granting, revoking and auditing that access, once an agent
+and a server both exist ([add an agent](/guides/add-an-agent),
+[connect a resource](/guides/connect-a-resource)).
 
-## Grant access
+## Add a grant
 
-Grants are additive — each `grant` adds a rule to the agent's policy. Grant a whole
-server, a specific tool, or a tool constrained by its arguments:
+Grants are additive — each `grant` adds a rule to the agent's policy, and a call
+is allowed if any grant on that server allows it, so a broad grant is not
+narrowed by a constrained one on the same tool. Grant a whole server, a specific
+tool, or a tool constrained by its arguments:
 
 ```bash
 # every tool on the server
@@ -30,7 +32,7 @@ See [Permissions](/concepts/permissions) for the full glob/regex argument syntax
 ## Revoke access
 
 ```bash
-# remove one tool grant
+# remove the grants on tool pattern git_log
 holm revoke my-agent git --tool "git_log"
 
 # remove all of the agent's access to a server
@@ -40,12 +42,9 @@ holm revoke my-agent git
 <Note>
   `--tool` matches the **exact pattern you granted**, not a glob expansion of it.
   If you granted `--tool "git_diff*"`, revoke it with `--tool "git_diff*"`, not
-  `--tool "git_diff"`.
+  `--tool "git_diff"`. It removes every grant with that pattern, whatever its
+  `--args`.
 </Note>
-
-If an agent's policy file cannot be read, `grant` and `revoke` refuse and name the
-file, rather than write over the grants it holds. Fix or remove it, then try
-again.
 
 ## See what an agent can reach
 

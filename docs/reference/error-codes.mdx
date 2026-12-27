@@ -1,9 +1,10 @@
 ---
-title: Error Codes
+title: Error codes
 description: How Steerholm reports a refused or failed request to an agent.
 ---
 
-Steerholm refuses or fails a request for one of two reasons:
+This page lists the errors an agent receives when Steerholm refuses or cannot
+carry out its request, and what each means. There are two:
 
 | Code | Name | Meaning |
 |------|------|---------|
@@ -54,7 +55,7 @@ name in `data.error_type`:
 
 Returned when:
 - The agent calls a tool not in its policy
-- The agent calls a tool with arguments that violate an argument policy
+- The agent calls a tool with arguments that violate an argument constraint
 - The agent calls a tool that no server it has access to provides
 
 The agent **must not retry** the same operation — the denial is authoritative.
@@ -64,8 +65,9 @@ reason.
 ### SERVER_UNAVAILABLE
 
 Returned when the MCP server process is not running, has stopped answering, or
-cannot be reached — including when the tool is not found on the servers that did
-answer but a server the agent may use did not.
+cannot be reached. It is also returned when a granted server that didn't answer
+may be the one with the tool: no server that answered has the tool with a
+grant for it, and the one that didn't answer has a grant matching the tool.
 
 The agent **may retry** — the daemon restarts failed servers, so the server may
 be back shortly. These are in the audit log as `error`, not `denied`.

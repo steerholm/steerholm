@@ -47,9 +47,9 @@
       {
         "group": "Guides",
         "pages": [
+          "guides/connect-a-resource",
           "guides/add-an-agent",
-          "guides/add-a-server",
-          "guides/managing-access",
+          "guides/grant-access",
           "guides/troubleshooting"
         ]
       },
@@ -59,7 +59,7 @@
           "concepts/one-plane",
           "concepts/architecture",
           "concepts/permissions",
-          "concepts/error-codes"
+          "concepts/security-model"
         ]
       },
       {
@@ -69,7 +69,8 @@
           "reference/mcp-endpoint",
           "reference/audit-log",
           "reference/configuration",
-          "reference/policy-format"
+          "reference/policy-format",
+          "reference/error-codes"
         ]
       }
     ]

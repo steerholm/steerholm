@@ -1,0 +1,102 @@
+---
+title: Security model
+description: What Steerholm protects, from whom, and where its protection ends.
+---
+
+This page sets out who Steerholm trusts with what, every protection that ships,
+and the limits you should know about.
+
+## Who is trusted with what
+
+| Who | Trusted with | How it's enforced |
+|---|---|---|
+| **An agent** | Only the tools, and the argument values, you granted it | Its access key identifies it; the daemon checks its policy on every call |
+| **A member of the `steerholm` group** | Everything in Steerholm: servers, agents, grants, the audit log | The OS lets only members open the admin channel; the daemon checks every request |
+| **A resource's MCP server, started from a command** (`--command`) | The same as any software its owner installs: it runs as the person who added it. It also gets its `--env` values | The spawner starts it as that person, without their sign-in, never as root or a system account |
+| **A resource's MCP server, reached by URL** (`--url`) | The arguments agents send it, and nothing on the machine Steerholm runs on | It runs wherever it's hosted; the daemon connects to it from its own account |
+| **The daemon** | Steerholm's state, and talking to your servers | It runs as an account of its own, with no administrator rights |
+| **The spawner** | Starting each server as its owner, and nothing else | It runs as root (SYSTEM on Windows) and serves only the daemon's account |
+| **Administrators** | Everything on the machine, Steerholm included | — |
+
+## What protects you
+
+### Agents
+
+- **Access keys.** An agent proves who it is with its access key, sent as
+  `Authorization: Bearer <key>`. The caller does not say which agent it is: the
+  daemon finds the agent by checking the key against every stored hash, so an
+  agent cannot claim to be another. Only a bcrypt hash of each key is stored, with
+  a short prefix for display, and the key itself is shown once, when
+  `holm add agent` creates it. Each agent also has an id, minted at creation and
+  kept when `holm rotate agent` replaces its key, so its grants survive rotation;
+  its name is free to reuse once it's removed.
+- **Default deny.** A new agent can use nothing until you grant it access. It sees
+  only the tools it was granted, and each call is checked against its
+  [policy](/concepts/permissions), argument values included, before it reaches a
+  server.
+- **Audit log.** Every decision is recorded — allowed, denied, or failed at the
+  server — with the agent, the tool and the arguments (see [Audit
+  log](/reference/audit-log)).
+- **Loopback only.** The daemon listens on `127.0.0.1` by default, so only
+  programs on the machine Steerholm runs on can reach it.
+
+### The machine
+
+- **State only the daemon can read.** Servers' `--env` secrets, key hashes,
+  policies and the audit log are in a folder only the daemon's account can open
+  (and administrators). Members of the `steerholm` group reach them only through
+  the daemon, and `--env` values never leave it: `holm show server` lists their
+  names only.
+- **The admin channel knows who's asking.** The CLI reaches the daemon over a
+  Unix socket, or a named pipe on Windows, never over the network. The OS tells
+  the daemon which account is on the other end, so who may do what is decided
+  from the connection, never from anything the caller says. Someone removed from
+  the group loses access at once.
+- **Servers run as their owners.** A stdio server runs as the account that added
+  it, with that account's rights and no more. The spawner refuses to start one as
+  root, SYSTEM, the daemon's own account, or any other system account, whatever it
+  is asked, and the daemon refuses such a server before it's added.
+- **A small privileged part.** The spawner is the only part with administrator
+  rights. It runs no MCP and reads no configuration: it starts the servers the
+  daemon asks for, within its own limits, and accepts requests only from the
+  daemon's account.
+- **Verified updates.** The installer checks the release it downloads against
+  the release's published SHA-256 checksums, and installs nothing that doesn't
+  match. `holm update` also checks the install script it downloads.
+
+## Known limits
+
+- **Steerholm governs what agents do on the plane.** An agent's own built-in
+  tools, such as a shell or file editing, and MCP servers set up directly in the
+  agent, aren't on the plane: your grants don't apply to them and the audit log
+  doesn't record them.
+- **A resource's MCP server started from a command is a program you run.** Like
+  any software you install, it can do whatever its code does as you, including
+  running `holm`. Steerholm starts it as you and adds nothing to that, and it
+  cannot see or limit what the program does outside the tool calls it serves.
+  Add only servers you would run yourself (see [Connect a
+  resource](/guides/connect-a-resource)).
+- **What a resource's MCP server answers isn't checked.** Your rules govern the
+  actions an agent takes, not what comes back; the answer reaches the agent as it
+  is.
+- **The daemon's connections aren't restricted.** Its connections to remote
+  servers can reach any address.
+- **Members of the group trust each other.** Any member can change any server,
+  including one that runs as another member — so a member can run a program as
+  another member. Add only people you would let do that.
+- **Keys travel as plain HTTP on the machine Steerholm runs on.** On loopback
+  they don't leave it. If you run `holm serve` on another address, put it behind a
+  TLS-terminating proxy (see [holm serve](/reference/cli#holm-serve)).
+- **The audit log records arguments as they were**, each value cut at
+  80 characters. Anyone who can read it — a
+  member of the group, through `holm log` — sees them. Treat it as sensitive.
+- **Checksums show a download is intact, not who made it.** They come from the
+  same release as the binaries.
+- **Administrators are trusted.** Anyone with administrator rights on the machine
+  can read and change Steerholm's state and start programs as anyone.
+
+## Reporting a vulnerability
+
+Found a security problem? Please report it privately, as our
+[security policy](https://github.com/steerholm/steerholm/blob/main/SECURITY.md)
+describes, rather than in a public issue.

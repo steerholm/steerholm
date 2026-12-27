@@ -1,0 +1,154 @@
+---
+title: Connect a resource
+description: Connect a resource to Steerholm through its MCP server, and confirm it's running.
+---
+
+This guide shows how to add a resource's MCP server to Steerholm and check
+that it's running.
+
+An MCP server is how a resource is connected to the plane: the git MCP server for
+your repositories, the filesystem MCP server for a folder, a database MCP server
+for a database, or an internal service's own MCP endpoint. You add it to Steerholm
+once; from then on you decide which agents may reach that resource, and on what
+rules, by [granting access](/guides/grant-access).
+
+<Note>
+  Adding a server exposes nothing on its own. No agent can reach it until you
+  grant access — Steerholm is default-deny.
+</Note>
+
+## Add the server
+
+There are two kinds of MCP server: a **stdio server** (`--command`), which
+Steerholm starts as you from a command, and a **remote server** (`--url`), which
+it connects to over HTTP. Give `--command` for one or `--url` for the other — the
+type is inferred.
+
+```bash
+# Stdio — Steerholm launches the process
+holm add server git --command "uvx mcp-server-git"
+
+# Remote — Steerholm connects to an already-running HTTP server
+holm add server remote-api --url "http://localhost:8000/mcp"
+```
+
+<Warning>
+  A server is a program you run: like any software you install, it can do
+  whatever its code does as you. Add only servers you trust, and pin their
+  version (`npx -y package@1.2.3`, `uvx package@1.2.3`) so a new release doesn't
+  run until you choose it.
+</Warning>
+
+Pass configuration or secrets to a stdio server with `--env` (repeatable) — for
+example a database connection string:
+
+```bash
+holm add server db \
+  --command "uvx postgres-mcp" \
+  --env "DATABASE_URI=postgresql://user:pass@localhost/app"
+```
+
+`holm show server` masks env values, so secrets don't print back.
+
+## Confirm it's running
+
+`list servers` shows every server, whether it's a stdio or remote server, and its
+live status; `show server` adds the tools it provides and which agents have been
+granted access:
+
+```bash
+holm list servers
+holm show server git
+```
+
+A healthy stdio server shows `running` with a tool count. Right after you add or
+change it, or after the daemon starts, it shows `starting` for a few seconds —
+longer the first time an `npx` or `uvx` server downloads its package. If it
+never comes up, see [Troubleshooting](/guides/troubleshooting).
+
+## Add more than one
+
+Connect as many resources as you need:
+
+```bash
+holm add server filesystem --command "npx -y @modelcontextprotocol/server-filesystem ~/docs"
+holm add server internal-api --url "http://localhost:9000/mcp"
+```
+
+An agent sees only the tools its grants allow, on each server it has been granted.
+Setting those rules is covered in [Grant access](/guides/grant-access).
+
+## Change a server
+
+Change a server's command, URL, or environment in place. It keeps its id and every
+agent's grants, and the daemon restarts it with the new settings:
+
+```bash
+holm modify server git --command "uvx mcp-server-git --repository /srv/app"
+holm modify server db --env "DATABASE_URI=postgresql://..." --unset OLD_VAR
+```
+
+## Remove a server
+
+Removes the server from Steerholm, stops its process (for stdio servers), and
+revokes every agent's grants on it — the command names the agents affected:
+
+```bash
+holm remove server git
+```
+
+Adding it again creates a new server with no grants (see [Grants and
+lifetime](/concepts/permissions#grants-and-lifetime)); to change a server and keep
+them, use `holm modify server`.
+
+## What a server's environment contains
+
+A stdio server gets your account's basic variables, `PATH` among them, and its
+`--env`. It doesn't get anything else you've exported in your shell. `PATH` is
+read from your login shell (your account settings on Windows) each time the
+server starts, so a command found in your terminal is found for the server too.
+
+Give a server anything else it needs with `--env`. Those most often needed:
+
+| Variable | When |
+|---|---|
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Your network goes through a proxy |
+| `NODE_EXTRA_CA_CERTS` | A Node server must trust a company certificate |
+| `SSL_CERT_FILE` | A Python server must trust a company certificate |
+
+The full list of variables is in [A server's environment](/reference/configuration#a-servers-environment).
+
+## What's available to a server
+
+A stdio server is a program you run, like any software you install: it runs as
+you, the account that added it, whether or not you're signed in. What's available
+to it is what your account has without a sign-in: files, including credentials
+kept in them (`~/.aws/credentials`, `~/.kube/config`, `~/.npmrc`, `.env` files,
+SSH keys without a passphrase), and the values you give it with `--env`. What
+exists only while you're signed in isn't available, so give those credentials
+with `--env` or a file instead:
+
+| Not available to a server | Instead |
+|---|---|
+| macOS Keychain, Windows Credential Manager and anything Windows encrypts for your sign-in, GNOME Keyring, KWallet | A token with `--env`, or the tool's file-based store |
+| A running `ssh-agent`, SSH keys with a passphrase | A deploy key without a passphrase, or an HTTPS token |
+| Windows sign-in to the network as you: file shares, SQL Server with Windows authentication, intranet sites | A username and password, or a token, with `--env` |
+| Sign-ins a CLI picked up in your session, such as single sign-on in a browser | A token for that service with `--env` |
+
+## Accounts that can't own stdio servers
+
+- **Microsoft Entra ID accounts** (Windows machines joined to Entra ID): Windows
+  can start a process as one only while it's signed in, so `holm add server
+  --command` refuses them. Remote servers (`--url`) work.
+- **Root and system accounts**: root, SYSTEM, LocalService and NetworkService
+  can't add servers at all, and any other system account can't add one with
+  `--command`. Add the server as the person it should run as.
+
+On macOS a server gets at most 16 of your account's groups, the most macOS
+allows; access through a group past the 16th isn't available to it.
+
+<Note>
+  Active Directory accounts on Windows are less tested than local accounts, so you
+  may run into problems we haven't seen. Please
+  [report them](https://github.com/steerholm/steerholm/issues).
+</Note>

@@ -7,24 +7,33 @@ The `holm` CLI is how you control [the plane](/concepts/one-plane) — where you
 agents and servers and set the rules for what each agent can reach. Agents don't
 run it; they act on the plane over the daemon's [MCP endpoint](/reference/mcp-endpoint).
 
-Commands read verb-first — `holm <verb> <resource> [name]`.
+Commands read verb-first — `holm <verb> <object> [name]`, where the object is
+`server` or `agent`:
 
-The verbs are `add`, `modify`, `remove`, `list`, `show`, `grant`, `revoke`, and
-`rotate`;
-the resources are `server` and `agent`. Alongside them: [`log`](#audit-log) reads
-what your agents did, daemon lifecycle is `start` / `stop` / `status` / `serve`,
-and `version` / `update` round out the surface.
+| Command | What it does |
+|---|---|
+| [`holm add server`](#holm-add-server), [`modify`](#holm-modify-server), [`remove`](#holm-remove-server) | Add, change or remove an MCP server |
+| [`holm list servers`](#holm-list-servers), [`show server`](#holm-show-server) | See servers, their status and tools |
+| [`holm add agent`](#holm-add-agent), [`rotate`](#holm-rotate-agent), [`remove`](#holm-remove-agent) | Add an agent and get its access key, reissue the key, remove it |
+| [`holm list agents`](#holm-list-agents), [`show agent`](#holm-show-agent) | See agents and what each can use |
+| [`holm grant`](#holm-grant), [`revoke`](#holm-revoke) | Give or take away an agent's access to a server's tools |
+| [`holm log`](#holm-log) | Read what your agents did |
+| [`holm start`](#holm-start), [`stop`](#holm-stop), [`status`](#holm-status) | Control the system install's daemon |
+| [`holm serve`](#holm-serve) | Run a daemon of your own in the foreground |
+| [`holm version`](#holm-version), [`update`](#holm-update) | Show the version, update in place |
 
 Every command that reads or changes servers, agents, grants or the log asks the
-running daemon, over a local channel only your account can use. With the daemon
+running daemon, over a local channel only members of the `steerholm` group can
+use (see [Who can use Steerholm](/getting-started/installation#who-can-use-steerholm)). With the daemon
 stopped they print `Error: The daemon is not running. Start it with holm start.`
-and change nothing.
+and change nothing. With `STEERHOLM_CONFIG_DIR` set, they ask the daemon serving
+that folder instead, and say `No daemon is serving <folder>` when none does (see
+[A daemon of your own](/reference/configuration#a-daemon-of-your-own)).
 
 ## Servers
 
-Servers are the MCP servers you want agents to reach through Steerholm. Adding a
-server registers it with the daemon, which handles starting and stopping the
-server processes.
+Servers connect your resources to the plane: each is the MCP server that gives
+agents tools for a resource. The daemon starts and stops their processes.
 
 `add`, `modify` and `remove server` return as soon as the daemon has the change
 and print what it is doing — `Daemon is starting: git` — while the daemon applies
@@ -33,15 +42,16 @@ failed.
 
 ### holm add server
 
-Register a new MCP server. Provide `--command` for stdio servers or `--url` for
-HTTP servers (not both); the server type is inferred. Pass config or secrets to a
+Add an MCP server. Provide `--command` for stdio servers or `--url` for
+remote servers (not both); the server type is inferred. Pass config or secrets to a
 stdio server with `--env` (repeatable).
 
 The account that adds a server owns it, and a server with a command runs as that
-account, whether or not it's signed in. Add it as the user it should run as: run
-as root, SYSTEM or a service account, the command is refused, and so is a
-Microsoft Entra ID account. What a server can use as you is in
-[Add a server](/guides/add-a-server#what-a-server-can-use).
+account, whether or not it's signed in. Add it as the account it should run as:
+root and the system's service accounts (SYSTEM, LocalService, NetworkService)
+cannot add servers at all, and any other system account or a Microsoft Entra ID
+account cannot add one with a command. What's available to a server is in
+[Connect a resource](/guides/connect-a-resource#whats-available-to-a-server).
 
 ```bash
 # Stdio server
@@ -53,7 +63,7 @@ holm add server db \
   --command "uvx postgres-mcp" \
   --env "DATABASE_URI=postgresql://user:pass@localhost/app"
 
-# HTTP server
+# Remote server
 holm add server remote-api --url "http://localhost:8000/mcp"
 ```
 
@@ -61,7 +71,7 @@ holm add server remote-api --url "http://localhost:8000/mcp"
 |---|---|---|
 | `<name>` | Yes | Unique name for the server |
 | `--command` | One of | Full command to launch a stdio server |
-| `--url` | One of | URL of a streamable HTTP server |
+| `--url` | One of | URL of a remote server (Streamable HTTP) |
 | `--env` | No | `KEY=VALUE` environment variable for a stdio server (repeatable) |
 
 <Note>
@@ -70,32 +80,8 @@ holm add server remote-api --url "http://localhost:8000/mcp"
   name is an error. Values may contain anything, including `=`.
 </Note>
 
-#### A server's environment
-
-A stdio server starts with these variables from your account, and nothing else
-from your environment:
-
-| Platform | Variables |
-|---|---|
-| Linux, macOS | `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` |
-| Windows | `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`, `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME`, `USERPROFILE` |
-
-These are the variables the official MCP SDK passes to a server it starts. Its
-`--env` comes on top: give one of these with `--env` to override it, for
-example `--env HOME=/srv/app`.
-
-They're read each time the server starts, so a tool you install or a `PATH` you
-change applies at its next start:
-
-- **Linux and macOS:** from your login shell, run as an interactive login shell,
-  so what your shell's startup files set (`~/.bashrc`, `~/.zshrc`: nvm, Homebrew,
-  `~/.local/bin`) applies. If the shell takes more than 10 seconds to start, or
-  exits before it's ready, the server fails to start and `holm show server`
-  gives the reason. While Steerholm reads it, `STEERHOLM_RESOLVING_ENVIRONMENT`
-  is set, so a line that mustn't run there, such as starting tmux, can be
-  skipped: `[ -z "$STEERHOLM_RESOLVING_ENVIRONMENT" ] && exec tmux`.
-- **Windows:** from your account's environment variables, as a new sign-in
-  would have them.
+See [A server's environment](/reference/configuration#a-servers-environment) for
+what a stdio server gets from your account.
 
 ### holm modify server
 
@@ -134,7 +120,7 @@ in-flight calls to it fail; agent sessions to Steerholm itself are unaffected.
 <Note>
   Switching transport clears the state belonging to the old one: moving to
   `--url` drops the launch command and its environment variables, and moving to
-  `--command` drops the URL. The command warns before it does so.
+  `--command` drops the URL. The command says what it dropped.
 </Note>
 
 ### holm remove server
@@ -145,10 +131,9 @@ Remove a server from Steerholm, along with every agent's grants on it.
 holm remove server git
 ```
 
-Grants go with the server, the same way removing an agent takes its policy. A
-name can be reused, so a grant that outlived its server would silently apply to
-whatever is added under that name next. The command reports which agents lost
-grants. If an agent's policy file cannot be read, that agent is skipped and named
+Grants go with the server (see [Grants and
+lifetime](/concepts/permissions#grants-and-lifetime)). The command reports which
+agents lost grants. If an agent's policy file cannot be read, that agent is skipped and named
 in a warning; any grant it holds on the server applies to nothing once the server
 is gone.
 
@@ -220,7 +205,7 @@ holm show agent my-agent
 ### holm rotate agent
 
 Generate a new access key for an agent, keeping all of its grants. The previous
-key stops working immediately — update the agent's config in its tool with the new
+key stops working immediately — update the agent's config with the new
 key.
 
 ```bash
@@ -239,14 +224,15 @@ holm remove agent my-agent
 ## Access (grants)
 
 An agent's policy is default-deny: with no grants it has zero access. Grants are
-additive — each `grant` adds a rule.
+additive — each `grant` adds a rule, and a call is allowed if any grant on that
+server allows it.
 
 ### holm grant
 
 Grant an agent access to a server's tools.
 
 ```bash
-holm grant <agent> <server> [--tool PATTERN] [--args POLICY]...
+holm grant <agent> <server> [--tool PATTERN] [--args CONSTRAINT]...
 ```
 
 **Allow all tools on a server:**
@@ -273,7 +259,7 @@ holm grant my-agent git --tool "git_log" --args "repo_path=/home/user/projects/*
 holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*"
 ```
 
-**Multiple argument restrictions on one tool** — repeat `--args`:
+**Multiple argument constraints on one tool** — repeat `--args`:
 
 ```bash
 holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*" --args "db=production"
@@ -282,30 +268,25 @@ holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*" --args "
 | Option | Default | Description |
 |---|---|---|
 | `--tool` | `*` | Tool name or glob pattern |
-| `--args` | — | Argument policy: `arg=pattern` (glob) or `arg=re:pattern` (regex). Repeat for more than one. |
+| `--args` | — | Argument constraint: `arg=pattern` (glob) or `arg=re:pattern` (regex). Repeat for more than one. |
 
-In a glob, `*` and `?` match within one path level and `**` across levels, and a
-value with a `..` segment never matches unless the pattern contains `..`; a
-pattern without wildcards is an exact match. An argument policy applies only when the tool call actually provides that
-argument. See [Policy format](/reference/policy-format#match-types).
-
-The server must already be added — a grant records the agent's and server's
-**ids**, not their names, so there is nothing to point at otherwise. That is also
-why a grant survives `holm rotate` and `holm modify server` but not
-`holm remove`.
+How patterns match, and when an argument constraint applies, is in [Argument
+constraints](/concepts/permissions#argument-constraints). A pattern or regular
+expression that can't be used, such as `[z-a]`, is refused. The server must already
+be added: see [Grants and lifetime](/concepts/permissions#grants-and-lifetime).
 
 `grant` and `revoke` refuse an agent whose policy file cannot be read, and name
 the file. Fix or remove it, then try again.
 
 ### holm revoke
 
-Remove an agent's access to a server. With `--tool` it removes only that tool
-grant; without it, the agent's entire access to the server is removed. `--tool`
+Remove an agent's access to a server. With `--tool` it removes every grant with
+that tool pattern, whatever its `--args`; without it, the agent's entire access to the server is removed. `--tool`
 matches the exact pattern you granted (e.g. `git_diff*`), not a glob expansion of
 it — so revoke the same pattern you used in `grant`.
 
 ```bash
-# Remove one tool grant
+# Remove the grants on tool pattern git_log
 holm revoke my-agent git --tool "git_log"
 
 # Remove all access to the server
@@ -314,11 +295,11 @@ holm revoke my-agent git
 
 | Option | Default | Description |
 |---|---|---|
-| `--tool` | — | Revoke only this tool grant; omit to revoke all access to the server |
+| `--tool` | — | Revoke only the grants with this tool pattern; omit to revoke all access to the server |
 
 ## Audit log
 
-Steerholm records every tool call an agent makes through it — which agent, which
+Steerholm records every tool call an agent makes on the plane — which agent, which
 server, which tool, and whether policy allowed it, denied it, or the server
 failed. See [Audit log](/reference/audit-log) for the record format and where it
 is stored.
@@ -364,7 +345,7 @@ holm log config
 
 ```
 Audit log
-  Files:         ~/.steerholm/events-*.jsonl
+  Files:         /var/lib/steerholm/events-*.jsonl
   Max files:     5
   Max age:       unlimited
   Disk ceiling:  50 MB (10 MB per file)
@@ -386,35 +367,39 @@ holm log set --max-age-days 0     # no age limit (the file count still applies)
 | `--max-files` | `5` | How many log files to keep (`0` = no limit) |
 | `--max-age-days` | `0` | Delete log files older than this (`0` = no limit) |
 
-The daemon applies the change at once, without a restart. Segment size is fixed
-at 10 MB and is not configurable — changing it would leave existing files at the
-old size.
+The daemon applies the change at once, without a restart. Each file holds up to
+10 MB.
 
 ## Daemon
 
 The daemon is the long-running process that exposes the Streamable HTTP MCP
-endpoint, manages server connections, and enforces policies. Installation
-registers it as a per-user background daemon that runs as you (no admin required)
-and starts automatically at login.
+endpoint, starts and stops your servers, and enforces policies. Installation
+registers it as a system service, with the spawner that starts stdio servers as
+their owners; both start at boot.
+
+`holm start` and `holm stop` act on these services, so they need an
+administrator: on Linux and macOS they ask for `sudo`, on Windows for a UAC
+prompt. From a Windows session that cannot show one (SSH), run them from an
+elevated prompt. Both refuse while `STEERHOLM_CONFIG_DIR` is set.
 
 ### holm start
 
-Start the daemon via the platform's per-user service manager (systemd `--user`, a
-launchd agent, or a Windows logon Scheduled Task).
+Start the daemon's service, and with it the spawner's.
 
 ```bash
 holm start
 ```
 
 If the stored data is from an earlier version, the daemon upgrades it as it
-starts. If it does not come up, its log says why: `journalctl --user -u
-steerholm` on Linux, `daemon.log` in the config directory on macOS and Windows.
+starts. If it does not come up, `holm start` says so and where its log is (see
+[Logs](/reference/configuration#logs)).
 
 ### holm stop
 
-Stop the daemon and the MCP servers it started. All active agent sessions are
-disconnected, and until you start it again, commands that read or change servers,
-agents, grants or the log refuse.
+Stop both services, and with them the MCP servers they started. All active agent
+sessions are disconnected, and until you start it again, commands that read or
+change servers, agents, grants or the log refuse. If the daemon was waiting to
+restart after a failure, it stays stopped.
 
 ```bash
 holm stop
@@ -422,9 +407,23 @@ holm stop
 
 ### holm status
 
-Check whether the daemon is running. If it is running but can't use its stored
-data — from a newer version of Steerholm, or a `config.json` it can't load — it
-says why and exits with 1.
+Check whether the daemon is running. It says the same on every OS, with an exit
+code you can script against:
+
+| Output | Exit code |
+|---|---|
+| `Daemon is running.` | 0 |
+| `Daemon is running but not answering.` | 1 |
+| `Daemon is restarting after a failure.` (Linux and macOS) | 1 |
+| `Daemon has failed.` (Linux and Windows) | 1 |
+| `Daemon is not running.` | 3 |
+| `No daemon is serving <folder>.` (with `STEERHOLM_CONFIG_DIR` set) | 3 |
+| `The system install's daemon holds the admin channel…` (Windows, with `STEERHOLM_CONFIG_DIR` set) | 3 |
+
+If it is running but can't use its stored data — from a newer version of
+Steerholm, or a `config.json` it can't load — it says why and exits with 1. If
+the OS keeps you from reaching the daemon (you're not in the `steerholm` group),
+it says why and exits with 4: the daemon's state is unknown.
 
 ```bash
 holm status
@@ -432,12 +431,15 @@ holm status
 
 ### holm serve
 
-Run the daemon in the foreground instead of as a service. Useful for debugging —
+Run a daemon of your own in the foreground, as you rather than as the service, with
+its state in your own folder (see [A daemon of your
+own](/reference/configuration#a-daemon-of-your-own)). Useful for development —
 logs go to stderr. Like the service, it upgrades the stored data before it reads
-it. It refuses to start while another Steerholm daemon holds the port or the
-admin channel (`Another Steerholm daemon is already running for this account`;
-on Windows, `on this machine`), and exits with code 78 if the stored data cannot
-be upgraded or loaded.
+it. It refuses to start while another Steerholm daemon holds the port (`Port 4767 is
+already in use. Is another Steerholm instance running?`) or the admin channel
+(`Another Steerholm daemon is already running for this account`; on Windows, `on
+this machine`). If the stored data cannot be upgraded or loaded,
+it keeps running and gives the reason to every `holm` command.
 
 ```bash
 holm serve
@@ -452,7 +454,7 @@ holm serve --host 0.0.0.0 --port 5000
 <Warning>
   Steerholm binds to loopback (`127.0.0.1`) by default. Binding to a non-loopback
   host like `0.0.0.0` exposes the endpoint — and its tool access — to your
-  network, and access keys travel as Bearer tokens over plain HTTP. Only do this
+  network, and access keys travel over plain HTTP. Only do this
   on a trusted network, ideally behind a TLS-terminating reverse proxy.
 </Warning>
 
@@ -470,9 +472,11 @@ holm version
 
 Update Steerholm in place from a GitHub release (the latest by default). It
 downloads the release's install script, verifies it against the published
-checksums, and runs it — which installs the new binary and restarts the daemon,
-which brings your stored data up to the new version's format as it starts.
-Pre-releases are never installed unless you name one with `--tag`.
+checksums, and runs it as an administrator (asking for `sudo`, or a UAC prompt on
+Windows) — which installs the new binaries and restarts the services; the daemon
+brings your stored data up to the new version's format as it starts.
+Pre-releases are never installed unless you name one with `--tag`. It refuses
+while `STEERHOLM_CONFIG_DIR` is set; `--check` still works.
 
 ```bash
 holm update               # install the latest release
@@ -487,3 +491,23 @@ holm update --yes         # install without the confirmation prompt
 | `--tag` | Install a specific release tag instead of the latest |
 | `--force` | Reinstall even if the selected version isn't newer |
 | `--yes`, `-y` | Install without confirmation |
+
+### holm update config
+
+Show whether `holm` looks for new releases on its own. When it does, it checks
+once a day and prints a hint after a command when a newer release is out.
+
+```bash
+holm update config
+```
+
+### holm update set
+
+Turn the daily check on or off, for everyone on the machine. One person can turn
+it off for themselves by setting `STEERHOLM_NO_UPDATE_CHECK=1`. With
+`STEERHOLM_CONFIG_DIR` set, it changes only that daemon's setting, which no update
+hint uses.
+
+```bash
+holm update set --check off
+```

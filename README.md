@@ -19,16 +19,18 @@
 **Linux / macOS:**
 
 ```bash
-curl -fsSL https://steerholm.ai/install.sh | bash
+curl -fsSL https://steerholm.ai/install.sh | sudo bash
 ```
 
-**Windows (PowerShell):**
+**Windows (PowerShell as an administrator):**
 
 ```powershell
 irm https://steerholm.ai/install.ps1 | iex
 ```
 
-This downloads the binary, registers a per-user background daemon that runs as you, and starts it. No admin rights, no Python or package manager required. Every `holm` command below goes through that daemon (`holm status` shows it is running).
+It installs the daemon as a system service that starts at boot, adds you to the `steerholm` group, and starts the daemon. No Python or package manager is required.
+
+**Linux and Windows:** sign out and back in once so the group applies. Then `holm status` should say `Daemon is running.`
 
 Or download binaries directly from [GitHub Releases](https://github.com/steerholm/steerholm/releases).
 
@@ -45,8 +47,8 @@ holm add agent my-agent
 holm grant my-agent git --tool "git_log" --args "repo_path=/home/user/projects/**"
 ```
 
-Then configure your MCP client (Claude Code, VS Code, Cursor, OpenCode) with the
-agent's access key as the Bearer token:
+Then configure your agent with its access key, sent as
+`Authorization: Bearer <access key>`. For Claude Code, in `.mcp.json`:
 
 ```json
 {
@@ -62,16 +64,16 @@ agent's access key as the Bearer token:
 }
 ```
 
+For other agents, see [Add an agent](https://docs.steerholm.ai/guides/add-an-agent).
+
 ## How It Works
 
-```
-                ┌─────────────── Steerholm ───────────────┐
-Agents ──/mcp──▶│ key → agent → policy check → audit log  │──▶ MCP servers ──▶ Resources
-                └──────── holm: you set the rules ────────┘
-```
+<p align="center">
+  <img src="docs/images/plane.svg" alt="Agents and the MCP servers that connect resources, all on the Steerholm plane; each agent acts on a resource only by the rules granted to it." width="720" />
+</p>
 
 - **Default deny** — no grant means no access
-- **Agent from token** — agents cannot self-assert who they are; the access key determines the agent
+- **Agent from its access key** — agents cannot self-assert who they are; the access key determines the agent
 - **Per-agent policies** — allowlist of resources, actions, and argument constraints
 - **Clear refusals** — a denied or failed tool call says why: a policy denial (`AUTHORIZATION_DENIED`) or a server that is down (`SERVER_UNAVAILABLE`)
 - **Everything is recorded** — every call, allowed or denied, with the reason: `holm log` (and `holm log --follow` to watch live)

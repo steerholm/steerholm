@@ -3,8 +3,8 @@ title: Troubleshooting
 description: Fixes for the common first-run and day-to-day issues.
 ---
 
-Most problems fall into one of a few buckets. Start with the commands that tell
-you the most:
+Find your problem by when it happens. Start with the commands that tell you the
+most:
 
 ```bash
 holm status                 # is the daemon running?
@@ -13,7 +13,66 @@ holm show agent <name>      # what is this agent actually allowed to do?
 holm log --status denied    # what did an agent try that was refused, and why?
 ```
 
-## My tool connects but shows no tools
+The daemon's log is where to look when it doesn't start: see
+[Logs](/reference/configuration#logs) for where it is on each system.
+
+## After installing
+
+### The daemon isn't running
+
+Commands that read or change servers, agents, grants or the log go through the
+daemon, so with it stopped they say `The daemon is not running.` Start it:
+
+```bash
+holm start      # asks for an administrator
+holm status
+```
+
+If it does not stay up, `holm status` says so and its
+[log](/reference/configuration#logs) says why.
+
+The daemon is a system service: it starts at boot and keeps running whether or
+not anyone is signed in (even when you reach the machine only over SSH), and
+restarts if it crashes.
+
+With `STEERHOLM_CONFIG_DIR` set, the message is `No daemon is serving <folder>`
+instead: start that daemon with `holm serve` (see [A daemon of your
+own](/reference/configuration#a-daemon-of-your-own)).
+
+### "Only members of the steerholm group can use Steerholm"
+
+Your account is not in the `steerholm` group, or was added after you signed in.
+
+- **Just installed, or just added**: on Linux and Windows, group membership
+  takes effect at sign-in. On Linux the message is then `You were added to the
+  steerholm group after this session started` instead. Sign out and back in (or
+  open a new login shell), then try again.
+- **Not added**: ask an administrator to add you (see [Who can use
+  Steerholm](/getting-started/installation#who-can-use-steerholm)).
+
+### Port already in use
+
+The daemon does not come up and its [log](/reference/configuration#logs) says the
+port is taken, or `holm serve` reports it. The system install's daemon always
+uses `127.0.0.1:4767`. What holds it:
+
+- **Another program:** stop it.
+- **A per-user daemon left from Steerholm 0.1.2 or earlier:** see [Another person
+  on the machine had a per-user
+  install](#another-person-on-the-machine-had-a-per-user-install).
+- **For a daemon of your own:** pick another port with `holm serve --port <port>`,
+  and point the agent at it.
+
+If it says `Another Steerholm daemon is already running for this account` (`on
+this machine` on Windows), the daemon is already up: use it, or stop it first.
+Stop a daemon of your own with Ctrl-C in its terminal. On Windows it may be the
+system install's daemon: stop that with `holm stop`, with `STEERHOLM_CONFIG_DIR`
+unset. A different `--port` does not help here: the CLI reaches the daemon over
+a channel of its own, not the port.
+
+## Connecting an agent
+
+### My agent connects but sees no tools
 
 This is the most common first-run issue. Work through it in order:
 
@@ -26,9 +85,11 @@ This is the most common first-run issue. Work through it in order:
   <Step title="Check the server is running">
     Run `holm show server <name>`. **starting** means it is still coming up —
     give it a moment, longer the first time an `npx` or `uvx` server downloads
-    its package. If it is **stopped**, or the command says the daemon is not
-    running, start the daemon with `holm start`. Once it is running, it starts
-    every server it has.
+    its package. If the command says the daemon is not running, start it with
+    `holm start`; it then starts every server it has. **stopped** means the
+    daemon is running but the server isn't: the daemon starts it again within
+    30 seconds, and its [log](/reference/configuration#logs) says why it
+    stopped.
   </Step>
   <Step title="Check the server didn't fail to start">
     If `holm show server <name>` reports **failed**, it prints the error —
@@ -37,32 +98,103 @@ This is the most common first-run issue. Work through it in order:
     `holm modify server <name> --command "..."`. Removing and re-adding it
     would create a new server with no grants.
   </Step>
-  <Step title="Reconnect the tool">
-    Some tools only fetch the tool list when they first connect. If you granted access
-    *after* connecting, reconnect (or restart) the tool so it re-lists tools.
+  <Step title="Reconnect the agent">
+    Some agents only fetch the tool list when they first connect. If you granted
+    access *after* connecting, reconnect (or restart) the agent so it lists tools
+    again.
   </Step>
 </Steps>
 
-## 401 Unauthorized
+### 401 Unauthorized
 
-The Bearer token is missing, malformed, or not a valid access key.
+The access key is missing, malformed, or not valid.
 
 - Use the **full** access key (`steer_sk_...`), not the truncated prefix shown
   by `holm show agent`. The full key is only printed once, by
   `holm add agent` / `holm rotate agent` — if you lost it, rotate to get a
   new one: `holm rotate agent <name>`.
 - If you **rotated** the key, the old one stops working immediately — update the
-  tool with the new key.
+  agent's config with the new key.
 - If you **removed and re-created** the agent, its old key is dead even if the
   name is the same.
 - If you upgraded from a version that kept key hashes in the OS keyring and the
   keyring could not be read at the time, the agent has no hash to check against
-  and the daemon log says so (`journalctl --user -u steerholm` on Linux,
-  `daemon.log` in the config directory on macOS and Windows). Issue a fresh key
-  with `holm rotate agent <name>` and update the tool with it — the upgrade has
+  and the daemon's [log](/reference/configuration#logs) says so. Issue a fresh key
+  with `holm rotate agent <name>` and update the agent with it — the upgrade has
   already run, so it will not look in the keyring again.
 
-## Every command says "Could not upgrade the stored data"
+## Tool calls
+
+### A tool call is denied (AUTHORIZATION_DENIED)
+
+The policy refused the call. The [audit log](/reference/audit-log) records why:
+
+```bash
+holm log --status denied --agent <name>
+```
+
+The **Reason** column names the failing check — the tool isn't granted, the
+server isn't granted, or an argument didn't satisfy its argument constraint (it
+prints the argument and the value). Fix it with a matching `holm grant`, then
+reconnect the agent so it lists its tools again.
+
+```bash
+holm log --follow --status denied    # watch refusals as they happen
+```
+
+### A tool call says a server is not reachable (SERVER_UNAVAILABLE)
+
+The resource's MCP server crashed or can't be reached, or one of the agent's
+granted servers with a grant matching the tool didn't answer and may be the one
+with it (see [Error
+codes](/reference/error-codes#server_unavailable)). Check `holm show server
+<name>` for a **failed** state and its error, then fix it with `holm modify
+server <name>` (removing and re-adding it would drop its grants). The daemon
+also retries failed servers periodically, so a transient failure may clear on
+its own. These show up in the audit log as `error` rather than `denied` (`holm
+log --status error`), which is how you tell "the server broke" from "policy
+refused it".
+
+### "Server 'X' not found" when granting
+
+A grant records the server's immutable id, so the server has to be added before
+it can be granted. Usually this is a typo or a missing `holm add server` — check
+`holm list servers`, then grant.
+
+## Servers
+
+### A server can't find its credentials
+
+A server that works in your terminal but fails under Steerholm usually relies on
+something that only exists while you're signed in: the macOS Keychain, Windows
+Credential Manager, a running `ssh-agent`, or Windows signing you in to the
+network. Steerholm starts servers without a sign-in, so those aren't there. Give
+the credential with `--env` or a file instead —
+[What's available to a server](/guides/connect-a-resource#whats-available-to-a-server) lists each one
+and its replacement:
+
+```bash
+holm modify server github --env "GITHUB_TOKEN=ghp_..."
+```
+
+### A remote server fails behind a proxy
+
+The daemon connects to remote (`--url`) servers itself, as a system service, so
+it doesn't see a proxy set in your shell or your OS's network settings. Set it in
+the daemon's [environment file](/reference/configuration#the-daemons-environment),
+then restart the daemon with `holm stop` and `holm start`.
+
+### "Steerholm cannot run servers as a Microsoft Entra ID account"
+
+You're signed in to Windows with an Entra ID account. Windows can start a process
+as one only while it's signed in, and Steerholm starts servers without a sign-in,
+so it refuses a server with a command. Add servers with a local account — they
+then run as that account, with its files rather than yours — or use a remote
+server (`--url`).
+
+## Upgrades and stored data
+
+### Every command says "Could not upgrade the stored data"
 
 The daemon upgrades the stored data when a new version first starts. When it
 can't, it leaves the data as it was and keeps running without serving anything
@@ -76,7 +208,7 @@ going back to an older one.
 Steerholm refuses rather than guessing, because reading a layout it doesn't
 understand would look like every agent having no grants at all.
 
-## "config.json cannot be loaded"
+### "config.json cannot be loaded"
 
 The file exists but Steerholm cannot read it. The message says why:
 
@@ -92,102 +224,47 @@ it restores everything as it was. The daemon keeps running without serving
 anything else: every `holm` command, `holm status` included, gives this
 message, and agents can't connect.
 
-Fix the file, or move it aside to start fresh, then restart the daemon with
-`holm stop` and `holm start`. Prefer the CLI over editing the file directly. The
-daemon reads it only when it starts, so an edit made while it runs takes effect
-at the next restart — and the next change you make with `holm` writes over it.
-Stop the daemon before editing by hand.
+It is in the [state directory](/reference/configuration#directory-layout), which
+only the daemon's account and administrators can open. As an administrator, fix
+the file, or move it aside to start fresh, then restart the daemon with
+`holm stop` and `holm start` (see [config.json](/reference/configuration#configjson)
+for editing it by hand).
 
-## The daemon isn't running
+### Another person on the machine had a per-user install
 
-Commands that read or change servers, agents, grants or the log go through the
-daemon, so with it stopped they say `The daemon is not running.` Check and start
-it:
+Installing moves only one person's per-user install (Steerholm 0.1.2 or
+earlier). Each of the others, signed in as themselves, removes their own daemon
+(it would hold the port) and, once an administrator has added them to the
+`steerholm` group (see [Who can use
+Steerholm](/getting-started/installation#who-can-use-steerholm)), adds their
+servers and agents again:
 
-```bash
-holm status
-holm start
+<CodeGroup>
+
+```bash Linux
+systemctl --user disable --now steerholm
+rm ~/.config/systemd/user/steerholm.service ~/.local/bin/holm
 ```
 
-If it does not stay up, its log says why (see the sections above).
-
-The daemon runs as a per-user service that starts at login. To debug it, run it
-in the foreground with `holm serve` (logs go to stderr).
-
-On a machine you only reach **over SSH**:
-
-- **Linux**: it runs while you are logged in and stops when your last session
-  ends. To keep it running — and start it at boot — enable lingering once:
-  `loginctl enable-linger $USER`.
-- **Windows**: it runs only in a signed-in desktop session (the console, Remote
-  Desktop or VNC), not from an SSH session — sign in once, then disconnect
-  rather than sign out.
-
-## Port already in use
-
-If `holm serve` reports the port is taken, another Steerholm instance (or some
-other process) is on `127.0.0.1:4767`. Stop the other one, or bind a different
-port with `holm serve --port <port>` (and point the agent at the new port).
-
-If it says `Another Steerholm daemon is already running for this account` (`on
-this machine` on Windows), the daemon is already up: use it, or `holm stop` it
-first. A different `--port` does not help, because the CLI reaches the daemon
-over a channel of its own, not the port.
-
-## "Server 'X' not found" when granting
-
-A grant records the server's immutable id, so the server has to be added before
-it can be granted. Usually this is a typo or a missing `holm add server` — check
-`holm list servers`, then grant.
-
-## A tool call is denied (AUTHORIZATION_DENIED)
-
-The policy refused the call. The [audit log](/reference/audit-log) records why:
-
-```bash
-holm log --status denied --agent <name>
+```bash macOS
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/dev.steerholm.daemon.plist
+rm ~/Library/LaunchAgents/dev.steerholm.daemon.plist ~/.local/bin/holm
 ```
 
-The **Reason** column names the failing check — the tool isn't granted, the
-server isn't granted, or an argument didn't satisfy its policy (it prints the
-argument and the value). Fix it with a matching `holm grant`, then reconnect the
-tool so it re-lists.
-
-```bash
-holm log --follow --status denied    # watch refusals as they happen
+```powershell Windows
+schtasks /End /TN Steerholm; schtasks /Delete /TN Steerholm /F
+$bin = "$env:LOCALAPPDATA\steerholm\bin"
+Get-Process holmd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$bin\*" } | Stop-Process -Force
+Remove-Item -Recurse -Force $bin -ErrorAction SilentlyContinue
+$path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $bin }
+[Environment]::SetEnvironmentVariable('Path', ($path -join ';'), 'User')
 ```
 
-## A tool call says a server is not reachable (SERVER_UNAVAILABLE)
+</CodeGroup>
 
-The downstream MCP server crashed or is unreachable — including a tool that was
-not found on the servers that answered while one the agent may use did not. Check
-`holm show server <name>` for a **failed** state and its error, then fix it with
-`holm modify server <name>` (removing and re-adding it would drop its grants).
-The daemon also retries failed servers periodically, so a
-transient failure may clear on its own. These show up in the audit log as
-`error` rather than `denied` (`holm log --status error`), which is how you tell
-"the server broke" from "policy refused it". See
-[Error codes](/concepts/error-codes) for the full list.
+### Updating from 0.1.0 or 0.1.1 ends with "Terminated"
 
-## A server can't find its credentials
-
-A server that works in your terminal but fails under Steerholm usually relies on
-something that only exists while you're signed in: the macOS Keychain, Windows
-Credential Manager, a running `ssh-agent`, or Windows signing you in to the
-network. Steerholm starts servers without a sign-in, so those aren't there. Give
-the credential with `--env` or a file instead —
-[What a server can use](/guides/add-a-server#what-a-server-can-use) lists each one
-and its replacement:
-
-```bash
-holm modify server github --env "GITHUB_TOKEN=ghp_..."
-```
-
-## "Steerholm cannot run servers as a Microsoft Entra ID account"
-
-You're signed in to Windows with an Entra ID account. Windows can start a process
-as one only while it's signed in, and Steerholm starts servers without a sign-in,
-so it refuses a server with a command. Add servers with a local account — they
-then run as that account, with its files rather than yours — or use a remote
-server (`--url`).
-
+On Linux or macOS, the update prints `Terminated` (exit code 143) right after
+`Updated Steerholm to …`. That is the installer ending the previous version's
+updater once the new version is in place, so that none of the old program runs
+on; the update has succeeded. `holm version` shows the new version.

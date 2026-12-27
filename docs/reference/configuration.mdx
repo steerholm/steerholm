@@ -1,75 +1,149 @@
 ---
 title: Configuration
-description: Config files, directory layout, and platform support.
+description: Config files, directory layout, environments, and upgrades of stored data.
 ---
+
+This page lists where Steerholm keeps its state and logs, the environments the
+daemon and servers get, and how stored data is upgraded.
 
 ## Directory layout
 
-<CodeGroup>
+The daemon keeps its state in one folder, the **state directory**, which only the
+daemon's account can read or write. You never need to open it: every `holm`
+command goes through the daemon.
 
-```bash Linux / macOS
-~/.steerholm/
-├── config.json
-├── admin.sock              # while the daemon runs: how the CLI reaches it
-├── events-000001.jsonl     # audit log (rotated)
-├── events-000002.jsonl
-├── update-check.json       # cached "update available" check
-├── daemon.log              # macOS: the daemon's output (Linux: the systemd journal)
-├── migrations/
-│   └── version             # the schema this state is in
-├── .pre-migration/         # after an upgrade: the state as it was before it
-└── policies/
-    ├── agt_9f2a1c4e7b3d05a1.json
-    └── agt_5c30bb81f6e2d94a.json
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| State directory | `/var/lib/steerholm` | `/Library/Application Support/Steerholm` | `%ProgramData%\Steerholm\state` |
+| Logs | the systemd journal | `/Library/Logs/Steerholm` | `%ProgramData%\Steerholm\logs` |
+| [Environment file](#the-daemons-environment) | `/etc/steerholm/environment` | `/etc/steerholm/environment` | `%ProgramData%\Steerholm\environment` |
+| Admin channel | `/run/steerholm/daemon/admin.sock` | `/var/run/steerholm/daemon/admin.sock` | `\\.\pipe\steerholm` |
+
+```bash State directory
+config.json
+events-000001.jsonl     # audit log (rotated)
+events-000002.jsonl
+migrations/
+└── version             # the schema this state is in
+.pre-migration/         # after an upgrade: the state as it was before it
+policies/
+├── agt_9f2a1c4e7b3d05a1.json
+└── agt_5c30bb81f6e2d94a.json
+installed-version       # the version that set up the system install
 ```
-
-```bash Windows
-%APPDATA%\steerholm\
-├── config.json
-├── events-000001.jsonl
-├── events-000002.jsonl
-├── update-check.json
-├── daemon.log
-├── migrations\
-│   └── version
-├── .pre-migration\
-└── policies\
-    ├── agt_9f2a1c4e7b3d05a1.json
-    └── agt_5c30bb81f6e2d94a.json
-```
-
-</CodeGroup>
 
 `config.json` holds the bcrypt hash of each agent's access key. A hash verifies a
 key; it cannot be turned back into one, and the raw key is shown once at creation
-and never stored. `admin.sock` is how the CLI reaches the running daemon; only
-your account can use it, and the daemon checks who is asking on every request.
-On Windows the CLI uses the named pipe `\\.\pipe\steerholm` instead.
-`.pre-migration` is the state as it was before the last upgrade changed its
-format — see
-[Upgrading](/reference/policy-format#upgrading-from-an-older-steerholm).
+and never stored. `.pre-migration` is the state as it was before the last
+upgrade changed its format — see
+[Upgrading stored data](#upgrading-stored-data).
 
-Set `STEERHOLM_CONFIG_DIR` to override the config directory (both the CLI and
-the daemon read it) — useful for isolated setups or testing. The CLI talks to the
-daemon serving that directory, so start one there first:
+The admin channel is how the CLI reaches the running daemon. Only members of the
+`steerholm` group and administrators (from an elevated prompt on Windows) can
+open it, and the daemon checks who is
+asking on every request (see [Who can use
+Steerholm](/getting-started/installation#who-can-use-steerholm)).
+
+The CLI keeps one file of its own, per person: a cached "update available" check,
+`update-check.json`, in your cache folder (`~/.cache/steerholm` on Linux,
+`~/Library/Caches/Steerholm` on macOS, `%LOCALAPPDATA%\steerholm` on Windows).
+
+## Logs
+
+| | Daemon | Spawner (administrators only) |
+|---|---|---|
+| Linux | `sudo journalctl -u steerholm` | `sudo journalctl -u steerholm-spawner` |
+| macOS | `daemon/daemon.log`, and `daemon.err` for what it writes before its log is set up | `spawner/` |
+| Windows | `daemon\daemon.log` | `spawner\` |
+
+On macOS and Windows, members of the `steerholm` group can read the daemon's log;
+the spawner's log holds your servers' error output, so only administrators can.
+The `.log` files are rotated at 10 MB, three kept.
+
+## A daemon of your own
+
+`holm serve`, run as you rather than as a service, keeps its state in your own
+folder (`~/.steerholm`, or `%APPDATA%\steerholm` on Windows) and starts servers
+only as you. On a machine without the system install, the CLI talks to it.
+
+Beside the system install, give it a folder and a port of its own, and give the
+CLI the same folder with `STEERHOLM_CONFIG_DIR`:
 
 ```bash
 STEERHOLM_CONFIG_DIR=/tmp/steerholm-test holm serve --port 4768
 STEERHOLM_CONFIG_DIR=/tmp/steerholm-test holm list servers   # in another terminal
 ```
 
+While the variable is set, every `holm` command talks to that daemon, and the
+commands that manage the system install refuse to run: `holm start`,
+`holm stop`, and `holm update` itself (`holm update --check` still works). With
+no daemon serving the folder, commands say `No daemon is serving <folder>`. Set
+the variable for the commands that need it rather than in your shell's profile.
+
 On Windows the CLI reaches the daemon over one machine-wide pipe, so only one
-daemon can run at a time there.
+daemon can run at a time there. Stop the system install's daemon first, with
+`holm stop` and the variable unset; while it runs, commands with the variable
+set refuse rather than reach it, and `holm status` says so. The CLI doesn't
+check which folder the daemon on the pipe serves: with the variable set,
+commands reach whichever daemon of yours is running.
+
+## The daemon's environment
+
+The daemon is a system service, so it gets no one's shell environment. Its own
+connections, to remote (`--url`) servers, use the environment file: set a proxy
+there if they need one. A proxy set only in your OS's network settings is not
+used.
+
+```bash
+# One KEY=VALUE per line, the value as it is: no quotes, $ or backslashes.
+HTTPS_PROXY=http://proxy.example.com:3128
+NO_PROXY=localhost,127.0.0.1
+```
+
+Only administrators can edit it (on macOS, the daemon's account can too: it
+owns the file and reads it itself). Restart the daemon afterwards (`holm stop`, then
+`holm start`). The daemon trusts your OS's certificate store, so a root
+certificate your company or antivirus installed is trusted with nothing to set.
+
+The file is for the daemon alone: a stdio server gets its own environment (see [A
+server's environment](#a-servers-environment)).
+
+## A server's environment
+
+A stdio server starts with these variables from your account, and nothing else
+from your environment:
+
+| Platform | Variables |
+|---|---|
+| Linux, macOS | `HOME`, `LOGNAME`, `PATH`, `SHELL`, `USER` |
+| Windows | `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`, `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME`, `USERPROFILE` |
+
+These are the variables the official MCP SDK passes to a server it starts. Its
+`--env` comes on top: give one of these with `--env` to override it, for
+example `--env HOME=/srv/app`.
+
+They're read each time the server starts, so a tool you install or a `PATH` you
+change applies at its next start:
+
+- **Linux and macOS:** from your login shell, run as an interactive login shell
+  (csh and tcsh: interactive only), so what your shell's startup files set (`~/.bashrc`, `~/.zshrc`: nvm, Homebrew,
+  `~/.local/bin`) applies. If the shell takes more than 10 seconds to start, or
+  exits before it's ready, the server fails to start and `holm show server`
+  gives the reason. While Steerholm reads it, `STEERHOLM_RESOLVING_ENVIRONMENT`
+  is set, so a line that mustn't run there, such as starting tmux, can be
+  skipped: `[ -z "$STEERHOLM_RESOLVING_ENVIRONMENT" ] && exec tmux`.
+- **Windows:** from your account's environment variables, as a new sign-in
+  would have them.
 
 ## File permissions
 
-The config directory and files are created **owner-only** — `0700` on
-`~/.steerholm` and its `policies/` directory, and `0600` on `config.json`, each
-policy file, each [audit log](/reference/audit-log) file and `admin.sock` — so
-`--env` secrets, agent policies, grants, and recorded activity aren't readable by
-other users on the machine. Steerholm re-applies these permissions on startup, so
-an existing install is tightened automatically after an upgrade. On Windows,
-per-user `AppData` already provides this isolation via ACLs.
+The state directory belongs to the daemon's account: `0700` on Linux and macOS,
+with `0600` on `config.json`, each policy file and each [audit
+log](/reference/audit-log) file. On Windows only the daemon's account, SYSTEM and
+Administrators have access. So `--env` secrets, agent policies, grants, and
+recorded activity aren't readable by anyone else on the machine, members of the
+`steerholm` group included: they reach them only through the daemon. Steerholm
+re-applies these permissions on startup and on every upgrade.
 
 `config.json`, the policy files and the schema marker are written whole — to a
 temporary file, flushed to disk, then renamed into place — and as UTF-8, so a
@@ -80,7 +154,9 @@ crash or a full disk never leaves one half-written.
 The daemon reads `config.json` once, when it starts, and makes every change to it
 itself — change it with `holm`. An edit by hand while the daemon runs takes
 effect only at the next restart, and the next `holm` change writes over it. If
-the file cannot be loaded, the daemon refuses to start.
+the file cannot be loaded, the daemon keeps running without serving anything
+else, and every `holm` command gives the reason (see
+[Troubleshooting](/guides/troubleshooting#configjson-cannot-be-loaded)).
 
 ```json
 {
@@ -102,7 +178,7 @@ the file cannot be loaded, the daemon refuses to start.
     "coding-agent": {
       "name": "coding-agent",
       "id": "agt_9f2a1c4e7b3d05a1",
-      "key_prefix": "steer_sk_A7x...",
+      "key_prefix": "steer_sk_A7xQ2f...",
       "key_hash": "$2b$12$..."
     }
   },
@@ -118,8 +194,9 @@ the file cannot be loaded, the daemon refuses to start.
 | Field | Type | Description |
 |---|---|---|
 | `servers` | `object` | Added servers, keyed by name |
-| `agents` | `object` | Registered agents, keyed by name |
+| `agents` | `object` | Agents, keyed by name |
 | `audit` | `object` | Audit-log retention |
+| `updates` | `object` | `check`: whether `holm` looks for new releases once a day (`holm update set`) |
 
 ### Server fields
 
@@ -128,7 +205,7 @@ the file cannot be loaded, the daemon refuses to start.
 | `name` | `string` | Unique identifier; reusable once a server is removed |
 | `id` | `string` | Immutable id, minted at creation and kept across `holm modify server`. Grants point at this, not at the name |
 | `command` | `string` | Full launch command (stdio servers) |
-| `url` | `string` | Server URL (HTTP servers) |
+| `url` | `string` | Server URL (remote servers) |
 | `env` | `object` | Extra environment variables passed to a stdio server |
 | `server_type` | `"stdio"` or `"http"` | Transport type (inferred from `--command` or `--url`) |
 | `owner` | `object` | The account that added it — `id` (`uid:<n>` on Linux and macOS, the SID on Windows) and `name`. A server runs as its owner; changing it keeps the owner |
@@ -137,12 +214,8 @@ the file cannot be loaded, the daemon refuses to start.
   Set `env` from the CLI: `holm add server <name> --command "..." --env KEY=VALUE`
   (repeatable). It's stored here in `config.json`, and `holm show server` masks the
   values so secrets don't print back.
-
-  **Variable names** must be letters, digits, `_`, `-`, or `.`, and can't start
-  with a digit — the same rule Kubernetes and Docker use, so a config stays
-  portable across Linux, macOS, and Windows. Values are unrestricted (they may
-  contain `=`, spaces, or anything else); only the name is validated, and repeating
-  a name is an error.
+  The rules for variable names are in [holm add
+  server](/reference/cli#holm-add-server).
 </Note>
 
 ### Agent fields
@@ -170,6 +243,47 @@ isolates one of them.
   Set these with `holm log set --max-files N --max-age-days N`; the daemon
   applies them at once, without a restart. Segment size is fixed at 10 MB.
 </Note>
+
+## Upgrading stored data
+
+When a new version first starts, the daemon brings the state up to the current
+schema before it serves anything (policies written before the current format,
+keyed by name, are migrated then). Until it has, the daemon serves nothing else.
+A failed upgrade leaves the data as it was, and every `holm` command gives the
+reason (see [Troubleshooting](/guides/troubleshooting)).
+
+The state directory records the schema it is in, at `migrations/version`.
+Steerholm refuses to run against a schema it does not understand rather than
+risk misreading it — an unmigrated policy would read as the agent having no
+grants at all.
+
+The state as it was before the migration is kept inside the state directory as
+`.pre-migration`. It holds a copy of `config.json`, including any `--env`
+values, which is why it lives there rather than beside the state directory: it
+gets the same permissions, readable only by the daemon's account (and
+administrators). There is
+only ever one, and you do not have to clean it up — the next migration replaces
+it rather than adding to it.
+
+The migration also tidies what can no longer apply. A policy file for an agent
+that is not in `config.json` any more — or whose file and contents name different
+agents — is moved to `policies/unmigrated/` rather than guessed at, and grants on
+servers that no longer exist are dropped; both are logged.
+
+It is there so you can **see** what a migration did. If grants look wrong
+afterwards, an administrator comparing `.pre-migration/policies/` against
+`policies/` sees exactly what changed, and that comparison is the most useful
+thing to attach to a bug report.
+
+<Warning>
+  It is not a way to go back. There are no reverse migrations, and copying the
+  directory back over the state directory does not produce a working state: the schema
+  marker would still read the new version over old data, every agent would
+  resolve to no grants, and the daemon would treat the state as already
+  current.
+
+  If a migration gets something wrong, report it with the comparison above.
+</Warning>
 
 ## Defaults
 

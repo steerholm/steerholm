@@ -12,17 +12,17 @@ Read it with [`holm log`](/reference/cli#holm-log), which asks the running daemo
 
 ## Where it lives
 
-The log is split into numbered files in the [config
+The log is split into numbered files in the [state
 directory](/reference/configuration#directory-layout):
 
 ```bash
-~/.steerholm/
-├── events-000001.jsonl
-├── events-000002.jsonl
-└── events-000003.jsonl   # the one being written
+events-000001.jsonl
+events-000002.jsonl
+events-000003.jsonl   # the one being written
 ```
 
-Each file is owner-only (`0600`), like `config.json` and the policy files. Files
+Only the daemon's account (and administrators) can read the files, as with `config.json` and the
+policy files: everyone else reads the log through `holm log`. Files
 are never renamed — rotating just starts writing the next number — so a reader
 tailing one is never pulled out from under it.
 
@@ -32,7 +32,7 @@ One JSON object per line ([JSON Lines](https://jsonlines.org/)), oldest first, s
 the log streams into `jq` or a log shipper without a parser:
 
 ```json
-{"ts":"2026-09-05T12:04:41.880+00:00","agent":"coding-agent","agent_id":"agt_9f2a1c4e7b3d05a1","tool":"write_file","decision":"denied","server":"filesystem","server_id":"srv_4b81e0d2c6a9f317","reason":"Tool 'write_file' on server 'filesystem' is not allowed.","result":"error","latency_ms":2,"args_summary":"path=/etc/passwd"}
+{"ts":"2026-09-05T12:04:41.880123+00:00","agent":"coding-agent","agent_id":"agt_9f2a1c4e7b3d05a1","tool":"write_file","decision":"denied","server":"filesystem","server_id":"srv_4b81e0d2c6a9f317","reason":"Tool 'write_file' on server 'filesystem' is not allowed.","result":"error","latency_ms":2,"args_summary":"path=/etc/passwd"}
 ```
 
 | Field | Type | Description |
@@ -41,28 +41,30 @@ the log streams into `jq` or a log shipper without a parser:
 | `agent` | `string` | Agent name — reusable, so prefer `agent_id` to identify one |
 | `agent_id` | `string` | Immutable agent id; `null` if the agent was already removed |
 | `tool` | `string` | Tool the agent asked for |
-| `server` | `string` | Server name that owns the tool. When servers did not answer, the server(s) that did not, comma-separated. `null` if no granted server has the tool |
+| `server` | `string` | Server name that owns the tool. When the call is reported unavailable, the servers that did not answer and have a grant matching the tool, comma-separated. `null` if no granted server has the tool |
 | `server_id` | `string` | Immutable server id; `null` when `server` is `null` or names more than one |
 | `decision` | `string` | `allowed`, `denied` (policy refused it), or `error` (server down, or it failed during the call) |
 | `reason` | `string` | Why it was refused or what failed; `null` when allowed |
 | `result` | `string` | `ok` if the call completed, else `error` |
 | `latency_ms` | `number` | How long the call took |
-| `args_summary` | `string` | One-line `key=value` view of the arguments |
+| `args_summary` | `string` | One-line `key=value` view of the arguments, each value cut at 80 characters |
 
 <Note>
   `decision` separates **policy** from **infrastructure**: `denied` means
   Steerholm refused the call, `error` means it could not be carried out — the
-  server was down, unreachable, or failed. Filtering for refusals means
-  `--status denied`, not both.
+  server was down, unreachable, or failed. To see only refusals, filter with
+  `--status denied`.
 </Note>
 
 <Warning>
-  Argument values and failure reasons are recorded as they were, not scrubbed —
-  that is what makes the log an audit rather than a summary. Agents rarely pass
-  secrets (server credentials are injected by the daemon via
-  [`--env`](/reference/cli#holm-add-server) and never travel through an agent),
-  but the files are owner-only for a reason: treat the log as sensitive if you
-  copy or export it.
+  Argument values (cut at 80 characters) and failure reasons are recorded as they
+  were, not scrubbed — that is what makes the log an audit rather than a
+  summary. Agents rarely pass secrets (a server's credentials are given to it
+  with [`--env`](/reference/cli#holm-add-server) when it starts; agents never
+  see them).
+  Only the daemon's account and administrators can read the files, and only
+  members of the `steerholm` group can read the log, through `holm log`. Treat
+  it as sensitive if you copy or export it.
 </Warning>
 
 ## Retention
@@ -88,7 +90,7 @@ holm log set --max-age-days 30     # keep a month of history
   Age is taken from the timestamps **inside** the files, not their modification
   time. Restoring a backup with `tar -x` or `rsync -a` preserves old modification
   times and would otherwise delete a restored audit trail; copying with `cp -r`
-  resets them and would keep it for ever.
+  resets them and would keep it forever.
 </Note>
 
 Writes are best-effort: a failure to record is logged and never breaks the tool

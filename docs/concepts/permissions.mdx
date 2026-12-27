@@ -3,27 +3,50 @@ title: Permissions
 description: How the policy engine controls what agents can do.
 ---
 
+This page explains how an agent's policy decides whether each of its calls is
+allowed.
+
+## Grants and policies
+
+A **grant** gives one agent tools on one server: all of them (`--tool "*"`, the
+default) or those whose name matches a pattern (`--tool "git_diff*"`), optionally
+with [argument constraints](#argument-constraints). An agent's **policy** is the
+set of grants you've given it.
+
 ## Default deny
 
-Steerholm uses an **allowlist** permission model. An agent with no policy gets zero tools — Steerholm creates an empty policy that denies everything.
+Steerholm uses an **allowlist** permission model. A new agent's policy is empty,
+so it sees no tools and can call none.
 
 ## How policy evaluation works
 
 When an agent calls a tool, Steerholm checks three things in order:
 
 <Steps>
-  <Step title="Tool lookup">
-    Steerholm resolves which server owns the requested tool. If the tool doesn't exist on any server the agent has access to → `AUTHORIZATION_DENIED`. If it isn't found but one of those servers didn't answer, that server may be the one with the tool → `SERVER_UNAVAILABLE`.
+  <Step title="Server check">
+    Which server takes the call? Steerholm looks only at the servers the agent
+    has grants on, and picks the one that has the tool and a grant matching its
+    name; if several do, the one granted first. Otherwise, if one that didn't answer has a grant matching the tool, the
+    tool may be on it →
+    [`SERVER_UNAVAILABLE`](/reference/error-codes#server_unavailable).
+    Otherwise, if none of them has the tool → `AUTHORIZATION_DENIED`.
   </Step>
   <Step title="Tool check">
-    Does any tool permission in the policy match the requested tool name? If not → `AUTHORIZATION_DENIED`.
+    Does any grant on the chosen server match the tool name? If only a server
+    without one has the tool → `AUTHORIZATION_DENIED`.
   </Step>
   <Step title="Argument check">
-    Each argument policy is checked only when the call actually includes that argument — a tool that doesn't take the argument is unaffected. If a provided argument fails its policy → `AUTHORIZATION_DENIED`. So `--tool "*" --args "path=..."` constrains the `path` argument wherever it appears, without rejecting tools that have no `path`.
+    Does at least one of those matching grants accept the call's arguments? Each
+    argument constraint is checked only when the call includes that argument, so
+    `--tool "*" --args "path=..."` constrains `path` wherever it appears without
+    rejecting tools that have no `path`. Within one grant, every constraint
+    must pass; across grants, one passing grant is enough, so a grant on a tool
+    without constraints allows it whatever other grants on it constrain. If no
+    matching grant accepts the arguments → `AUTHORIZATION_DENIED`.
   </Step>
 </Steps>
 
-If all checks pass, the request is forwarded to the MCP server.
+If all checks pass, the tool is called on its MCP server.
 
 Every one of these decisions is recorded — allowed and denied alike — in the
 [audit log](/reference/audit-log), readable with `holm log`.
@@ -32,9 +55,9 @@ Every one of these decisions is recorded — allowed and denied alike — in the
 
 `list_tools` only returns tools that match at least one entry in the policy. Agents never see tools they aren't allowed to use.
 
-## Argument policies
+## Argument constraints
 
-Argument policies restrict the values of specific tool arguments. Two match types are supported:
+Argument constraints restrict the values of specific tool arguments. Two match types are supported:
 
 | Type | Syntax | Example |
 |------|--------|---------|
@@ -42,6 +65,19 @@ Argument policies restrict the values of specific tool arguments. Two match type
 | **Regex** | `arg=re:pattern` | `sql=re:^SELECT\s.*` |
 
 In a glob, `*` and `?` match within one path level and `**` matches across levels: `/home/user/*` allows `/home/user/a` but not `/home/user/a/b`. A value with a `..` segment never matches a glob unless the pattern contains `..` itself, so a path pattern cannot be walked out of. A glob pattern without wildcards is an exact match — `mode=readonly` matches only `"readonly"`.
+
+On Windows, glob patterns (tool-name patterns included) ignore case, and `/` and
+`\` match each other.
+
+A regex is matched from the start of the value, but doesn't have to cover all of
+it: `path=re:/srv/data` also allows `/srv/database` and
+`/srv/data/../../etc/passwd`. End it with `\Z` to require the whole value
+(`$` also matches before a final newline). The `..` rule for globs doesn't apply
+to a regex.
+
+`holm grant` refuses a pattern or regular expression that can't be used, such as
+`[z-a]`. One already in a policy, from an earlier version, matches nothing, and
+the daemon's [log](/reference/configuration#logs) names it.
 
 ### CLI examples
 
@@ -55,7 +91,7 @@ holm grant my-agent git --tool "git_log" --args "repo_path=/home/user/projects/*
 # Regex: allow only SELECT queries on a database server
 holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*"
 
-# Multiple argument policies on one tool
+# Multiple argument constraints on one tool
 holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*" --args "db=production"
 ```
 
@@ -67,19 +103,6 @@ it. Names are reusable, so a grant that outlived either side would silently
 attach to whatever took the name next.
 
 To change a server without losing its grants, modify it in place
-(`holm modify server`) rather than removing and re-adding it.
-
-## Agents
-
-Agents are created with `holm add agent <name>`. Each gets:
-
-- A **name** (stored in `config.json`) — reusable once an agent is removed
-- An immutable **id**, minted at creation and kept across key rotation
-- A **key prefix** for display (stored in `config.json`)
-- A **bcrypt-hashed access key** (stored in `config.json`) — the raw key is shown once at creation and never stored
-
-The agent authenticates by sending the access key as `Authorization: Bearer <key>` to the daemon's Streamable HTTP MCP endpoint. The daemon resolves the agent by checking the access key against all stored hashes.
-
-<Warning>
-  The caller does not declare which agent it is. Steerholm resolves the agent from the access key, so the caller cannot influence how it is identified.
-</Warning>
+(`holm modify server`) rather than removing and re-adding it. Rotating an agent's
+key (`holm rotate agent`) keeps its grants too. Granting on a server that hasn't
+been added is an error: add the server first.

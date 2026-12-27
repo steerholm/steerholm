@@ -16,10 +16,10 @@ It is one plane with two faces:
 Nothing reaches a resource that you didn't allow.
 
 New here? [Install Steerholm](/getting-started/installation), then the
-[quickstart](/getting-started/quickstart) gets you to a scoped agent in minutes.
+[quickstart](/getting-started/quickstart) gets you to a scoped agent.
 For the full mental model, see [One plane](/concepts/one-plane).
 
-<div style={{ maxWidth: '720px', margin: '28px auto 10px', borderRadius: '18px', overflow: 'hidden', boxShadow: '0 0 0 1px rgba(120,124,220,0.25), 0 20px 44px -24px rgba(0,0,0,0.6)', background: 'linear-gradient(180deg,#0d0d22,#141433)' }} role="img" aria-label="Agents and their MCP servers on the Steerholm plane, joined by governed connections; one connection's scoped policy is shown below.">
+<div style={{ maxWidth: '720px', margin: '28px auto 10px', borderRadius: '18px', overflow: 'hidden', boxShadow: '0 0 0 1px rgba(120,124,220,0.25), 0 20px 44px -24px rgba(0,0,0,0.6)', background: 'linear-gradient(180deg,#0d0d22,#141433)' }} role="img" aria-label="Agents, and the MCP servers that connect your resources, on the Steerholm plane, each agent granted its own rules on the resources; one agent's rules on one resource are shown below.">
   <div style={{ position: 'relative', aspectRatio: '960 / 468' }}>
     <svg viewBox="0 0 960 468" preserveAspectRatio="xMidYMid meet" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} aria-hidden="true">
       <defs>
@@ -104,7 +104,7 @@ For the full mental model, see [One plane](/concepts/one-plane).
     <div style={{ position: 'absolute', left: '58.3%', top: '89.3%', transform: 'translate(-50%,-50%)', display: 'flex', alignItems: 'center', gap: '8px', width: '132px', padding: '8px 10px', borderRadius: '10px', background: '#0f2622', border: '1px solid #2ea882', fontFamily: 'ui-monospace, monospace', fontSize: '12px', fontWeight: 600, color: '#d7f5ea' }}><span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#34d399', flex: 'none' }} />shell</div>
   </div>
 
-  {/* selected connection's policy */}
+  {/* one agent's rules on one resource */}
 
   <div style={{ borderTop: '1px solid rgba(255,255,255,0.09)', padding: '13px 16px 16px', fontFamily: 'ui-monospace, monospace' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -112,7 +112,7 @@ For the full mental model, see [One plane](/concepts/one-plane).
     </div>
 
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <span style={{ color: '#8f92cc', fontSize: '11px', letterSpacing: '1.3px' }}>ACCESS POLICY</span><span style={{ color: '#9db8ad', fontSize: '11.5px' }}>(reaches 2/3 available tools)</span>
+      <span style={{ color: '#8f92cc', fontSize: '11px', letterSpacing: '1.3px' }}>GRANTS</span><span style={{ color: '#9db8ad', fontSize: '11.5px' }}>(reaches 2/3 available tools)</span>
     </div>
 
     <div style={{ marginTop: '9px' }}>
@@ -124,8 +124,8 @@ For the full mental model, see [One plane](/concepts/one-plane).
 
 <p style={{ textAlign: 'center', fontSize: '13.5px', opacity: 0.72, margin: '0 auto 8px', maxWidth: '58ch' }}>
   Your agents work on the plane, and your resources are connected to it. Every
-  connection carries rules you set — which actions, with which arguments — and
-  defaults to deny.
+  agent acts on a resource only by the rules you grant it — which actions, with
+  which arguments — and is denied by default.
 </p>
 
 ## Why it exists
@@ -144,14 +144,14 @@ database".
 
 <CardGroup cols={3}>
   <Card title="Agents" icon="robot" color="#10b981">
-    The AI tools you govern — Claude Code, Cursor, VS Code, OpenCode. Each has a
+    The AI agents you govern — Claude Code, Cursor, VS Code, OpenCode. Each has a
     name, an access key, and a policy.
   </Card>
 
   <Card title="Resources" icon="server" color="#10b981">
     Your files, repositories, databases and services — each connected to the plane
-    by its **MCP server**, a small connector program that gives agents tools for
-    it. Those tools are the actions an agent can take on it.
+    by its **MCP server**, a program you run, like any software you install, that
+    gives agents tools for it. Those tools are the actions an agent can take on it.
   </Card>
 
   <Card title="Grants" icon="key" color="#10b981">
@@ -160,40 +160,6 @@ database".
   </Card>
 </CardGroup>
 
-Two things you **add** — agents, and connections to your resources — and the
-rules you **grant** between them. See [Permissions](/concepts/permissions) for
-the tool and argument syntax.
-
-## Set it up in three moves
-
-<Steps>
-  <Step title="Connect a resource">
-    A resource is connected to the plane by its MCP server — here, the git MCP
-    server for your repositories.
-
-    ```bash
-    holm add server git --command "uvx mcp-server-git"
-    ```
-  </Step>
-
-  <Step title="Add an agent">
-    Register an agent and get its access key — the credential it connects with.
-
-    ```bash
-    holm add agent coding-agent
-    ```
-  </Step>
-
-  <Step title="Grant it, on your rules">
-    Allow exactly the actions it needs, down to the argument — here, reading
-    history, only for repositories under your projects folder.
-
-    ```bash
-    holm grant coding-agent git --tool "git_log" --args "repo_path=/home/user/projects/**"
-    ```
-  </Step>
-</Steps>
-
-Then point the agent at `http://127.0.0.1:4767/mcp` with its access key — see
-[Add an agent](/guides/add-an-agent). It sees only the tools its policy
-allows.
+Two things you **add** — agents, and the MCP servers that connect your resources
+— and the rules you **grant** between them. See
+[Permissions](/concepts/permissions) for the tool and argument syntax.
