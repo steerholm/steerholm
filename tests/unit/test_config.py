@@ -292,6 +292,26 @@ class TestConfigManagerPolicies:
         with pytest.raises(ValueError, match="Invalid argument policy"):
             config_manager.grant_permission("agent", "fs", arg_policies=["no_equals_sign"])
 
+    def test_grant_permission_invalid_regex_raises(self, config_manager):
+        config_manager.add_agent("agent")
+        with pytest.raises(ValueError, match=r"Invalid regular expression in 'sql=re:\['"):
+            config_manager.grant_permission("agent", "db", tool="query",
+                                            arg_policies=["sql=re:["])
+        assert config_manager.load_policy("agent") is None   # nothing written
+
+    def test_grant_permission_invalid_tool_pattern_raises(self, config_manager):
+        config_manager.add_agent("agent")
+        with pytest.raises(ValueError, match=r"Invalid tool pattern '\[z-a\]': bad character range z-a\.$"):
+            config_manager.grant_permission("agent", "fs", tool="[z-a]")
+        assert config_manager.load_policy("agent") is None   # nothing written
+
+    def test_grant_permission_invalid_glob_argument_raises(self, config_manager):
+        config_manager.add_agent("agent")
+        with pytest.raises(ValueError, match=r"Invalid pattern in 'path=\[z-a\]'"):
+            config_manager.grant_permission("agent", "fs", tool="read_file",
+                                            arg_policies=["path=[z-a]"])
+        assert config_manager.load_policy("agent") is None
+
     def test_grant_permission_agent_not_found_raises(self, config_manager):
         with pytest.raises(ValueError, match="not found"):
             config_manager.grant_permission("ghost", "filesystem")

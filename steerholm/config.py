@@ -15,6 +15,7 @@ from .models import (
     ArgumentPolicy, Owner, ServerType,
 )
 from .files import read_text, restrict, write_atomic
+from .permissions import glob_error
 
 logger = logging.getLogger("steerholm.config")
 
@@ -693,6 +694,8 @@ class ConfigManager:
                 f"Server '{server_name}' not found. Add it first with "
                 f"'holm add server {server_name}'."
             )
+        if error := glob_error(tool):
+            raise ValueError(f"Invalid tool pattern '{tool}': {error}.")
         policies = []
         for arg_str in (arg_policies or []):
             if "=" not in arg_str:
@@ -701,8 +704,14 @@ class ConfigManager:
             if pattern.startswith("re:"):
                 match_type = "regex"
                 pattern = pattern[3:]
+                try:
+                    re.compile(pattern)
+                except re.error as e:
+                    raise ValueError(f"Invalid regular expression in '{arg_str}': {e}.") from None
             else:
                 match_type = "glob"
+                if error := glob_error(pattern):
+                    raise ValueError(f"Invalid pattern in '{arg_str}': {error}.")
             policies.append(ArgumentPolicy(arg_name=key, match_type=match_type, pattern=pattern))
 
         policy = self._policy_for_change(agent_name) or self.create_policy(agent_name)

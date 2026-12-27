@@ -504,6 +504,147 @@ async def test_a_tool_no_answering_server_has_is_still_denied(config_manager):
 
 
 @pytest.mark.asyncio
+async def test_a_tool_on_two_servers_goes_to_the_one_whose_grant_matches(config_manager):
+    # Both offer read_file; it is granted only on "b". It was listed from "b"
+    # but routed to "a", and denied there.
+    config_manager.add_server("a", command="echo")
+    config_manager.add_server("b", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "a", tool="list_dir")
+    config_manager.grant_permission("agent", "b", tool="read_file")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["read_file", "list_dir"])
+    gateway.daemon.shared_processes["b"] = make_mock_process("b", ["read_file"])
+
+    policy = gateway._load_agent_policy("agent")
+    assert await gateway._resolve_tool_server(policy, "read_file") == ("b", [])
+    result = await gateway._call_tool_for_agent("agent", "read_file", {})
+    assert result.content[0].text == "result from b"
+    assert gateway.event_log.recent()[-1].decision == "allowed"
+
+
+@pytest.mark.asyncio
+async def test_a_tool_on_a_granted_server_without_a_grant_for_it_is_not_allowed(config_manager):
+    from mcp.shared.exceptions import McpError
+    from steerholm.errors import AUTHORIZATION_DENIED_CODE
+    config_manager.add_server("a", command="echo")
+    config_manager.add_server("b", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "a", tool="list_dir")
+    config_manager.grant_permission("agent", "b", tool="*")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["delete", "list_dir"])
+    gateway.daemon.shared_processes["b"] = make_mock_process("b", ["read_file"])
+
+    with pytest.raises(McpError) as raised:
+        await gateway._call_tool_for_agent("agent", "delete", {})
+    assert raised.value.error.code == AUTHORIZATION_DENIED_CODE
+    assert "not allowed" in raised.value.error.message
+    event = gateway.event_log.recent()[-1]
+    assert (event.decision, event.server) == ("denied", "a")
+    gateway.daemon.shared_processes["a"].call_tool.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_down_server_with_a_grant_for_the_tool_is_unavailable(config_manager):
+    # "a" has the tool but no grant for it; "b", which does, did not answer.
+    from mcp.shared.exceptions import McpError
+    from steerholm.errors import SERVER_UNAVAILABLE_CODE
+    config_manager.add_server("a", command="echo")
+    config_manager.add_server("b", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "a", tool="list_dir")
+    config_manager.grant_permission("agent", "b", tool="read_file")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["read_file", "list_dir"])
+
+    with pytest.raises(McpError) as raised:
+        await gateway._call_tool_for_agent("agent", "read_file", {})
+    assert raised.value.error.code == SERVER_UNAVAILABLE_CODE
+    event = gateway.event_log.recent()[-1]
+    assert event.server == "b"
+    assert event.reason == ("No server that answered has tool 'read_file' with a "
+                            "grant for it; b did not answer.")
+
+
+@pytest.mark.asyncio
+async def test_only_down_servers_with_a_grant_for_the_tool_are_named(config_manager):
+    from mcp.shared.exceptions import McpError
+    from steerholm.errors import SERVER_UNAVAILABLE_CODE
+    for name in ("a", "b", "c"):
+        config_manager.add_server(name, command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "a", tool="list_dir")
+    config_manager.grant_permission("agent", "b", tool="read_file")
+    config_manager.grant_permission("agent", "c", tool="list_dir")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["read_file", "list_dir"])
+
+    with pytest.raises(McpError) as raised:
+        await gateway._call_tool_for_agent("agent", "read_file", {})
+    assert raised.value.error.code == SERVER_UNAVAILABLE_CODE
+    assert gateway.event_log.recent()[-1].server == "b"
+
+
+@pytest.mark.asyncio
+async def test_an_unusable_tool_pattern_on_one_server_does_not_break_another(config_manager):
+    from steerholm.models import ToolPermission
+    config_manager.add_server("a", command="echo")
+    config_manager.add_server("b", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "b", tool="read_file")
+    policy = config_manager.load_policy("agent")
+    policy.permissions = {config_manager._server_id("a"): [ToolPermission(name="[z-a]")],
+                          **policy.permissions}   # as an older version could have written it
+    config_manager.save_policy("agent", policy)
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["read_file"])
+    gateway.daemon.shared_processes["b"] = make_mock_process("b", ["read_file"])
+
+    result = await gateway._call_tool_for_agent("agent", "read_file", {})
+    assert result.content[0].text == "result from b"
+
+
+@pytest.mark.asyncio
+async def test_a_tool_no_server_could_allow_is_denied_although_one_is_down(config_manager):
+    # "a" answers without the tool; "b" is down, and its grants don't cover it.
+    from mcp.shared.exceptions import McpError
+    from steerholm.errors import AUTHORIZATION_DENIED_CODE
+    config_manager.add_server("a", command="echo")
+    config_manager.add_server("b", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "a", tool="*")
+    config_manager.grant_permission("agent", "b", tool="list_dir")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["read_file"])
+
+    with pytest.raises(McpError) as raised:
+        await gateway._call_tool_for_agent("agent", "nosuch", {})
+    assert raised.value.error.code == AUTHORIZATION_DENIED_CODE
+    assert gateway.event_log.recent()[-1].decision == "denied"
+
+
+@pytest.mark.asyncio
+async def test_a_down_server_without_a_grant_for_the_tool_does_not_hide_a_denial(config_manager):
+    # "a" has the tool but no grant for it; "b" is down and has no grant for it either.
+    from mcp.shared.exceptions import McpError
+    from steerholm.errors import AUTHORIZATION_DENIED_CODE
+    config_manager.add_server("a", command="echo")
+    config_manager.add_server("b", command="echo")
+    config_manager.add_agent("agent")
+    config_manager.grant_permission("agent", "a", tool="list_dir")
+    config_manager.grant_permission("agent", "b", tool="list_dir")
+    gateway = make_gateway(config_manager)
+    gateway.daemon.shared_processes["a"] = make_mock_process("a", ["delete", "list_dir"])
+
+    with pytest.raises(McpError) as raised:
+        await gateway._call_tool_for_agent("agent", "delete", {})
+    assert raised.value.error.code == AUTHORIZATION_DENIED_CODE
+    event = gateway.event_log.recent()[-1]
+    assert (event.decision, event.server) == ("denied", "a")
+
+
+@pytest.mark.asyncio
 async def test_serve_refuses_when_another_daemon_has_the_admin_channel(config_manager, monkeypatch):
     from steerholm import admin
 

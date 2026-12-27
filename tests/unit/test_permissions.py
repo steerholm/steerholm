@@ -3,7 +3,7 @@
 import pytest
 from mcp.shared.exceptions import McpError
 from steerholm.models import AgentPolicy, ToolPermission, ArgumentPolicy
-from steerholm.permissions import PermissionEngine
+from steerholm.permissions import PermissionEngine, glob_error, glob_matches
 from steerholm.errors import AUTHORIZATION_DENIED_CODE
 
 
@@ -258,19 +258,139 @@ class TestMultipleToolPermissions:
         with pytest.raises(McpError):
             engine.check_permission("fs", "delete_file")
 
-    def test_first_matching_permission_wins(self):
+    def test_a_later_unconstrained_grant_allows(self):
+        # Grants are additive: the first matching grant's constraints are not the
+        # only ones that count.
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"git": [
+                ToolPermission(name="git_*", policies=[
+                    ArgumentPolicy(arg_name="repo_path", match_type="glob", pattern="/a/**"),
+                ]),
+                ToolPermission(name="git_log"),
+            ]},
+        ))
+        assert engine.check_permission("git", "git_log", {"repo_path": "/b/repo"})
+        with pytest.raises(McpError, match="repo_path"):
+            engine.check_permission("git", "git_status", {"repo_path": "/b/repo"})
+
+    def test_constrained_grants_on_one_tool_combine(self):
         engine = PermissionEngine(AgentPolicy(
             agent_id="agent",
             permissions={"fs": [
                 ToolPermission(name="read_file", policies=[
-                    ArgumentPolicy(arg_name="path", match_type="glob", pattern="/safe/**"),
+                    ArgumentPolicy(arg_name="path", match_type="glob", pattern="/a/**"),
                 ]),
-                ToolPermission(name="*"),
+                ToolPermission(name="read_file", policies=[
+                    ArgumentPolicy(arg_name="path", match_type="glob", pattern="/b/**"),
+                ]),
             ]},
         ))
-        with pytest.raises(McpError):
-            engine.check_permission("fs", "read_file", {"path": "/etc/passwd"})
-        assert engine.check_permission("fs", "write_file")
+        assert engine.check_permission("fs", "read_file", {"path": "/a/x"})
+        assert engine.check_permission("fs", "read_file", {"path": "/b/x"})
+
+    def test_all_matching_grants_failing_denies(self):
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"fs": [
+                ToolPermission(name="read_file", policies=[
+                    ArgumentPolicy(arg_name="path", match_type="glob", pattern="/a/**"),
+                ]),
+                ToolPermission(name="read_*", policies=[
+                    ArgumentPolicy(arg_name="mode", match_type="glob", pattern="text"),
+                ]),
+            ]},
+        ))
+        # The first matching grant's denial is the one raised.
+        with pytest.raises(McpError) as exc:
+            engine.check_permission("fs", "read_file", {"path": "/etc/passwd", "mode": "binary"})
+        assert exc.value.error.code == AUTHORIZATION_DENIED_CODE
+        assert str(exc.value) == (
+            "Argument 'path' value '/etc/passwd' does not satisfy policy.")
+
+    def test_a_regex_that_cannot_compile_does_not_hide_a_later_grant(self):
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"db": [
+                ToolPermission(name="query", policies=[
+                    ArgumentPolicy(arg_name="sql", match_type="regex", pattern="["),
+                ]),
+                ToolPermission(name="query"),
+            ]},
+        ))
+        assert engine.check_permission("db", "query", {"sql": "select 1"})
+
+    def test_a_regex_that_cannot_compile_matches_nothing(self):
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"db": [
+                ToolPermission(name="query", policies=[
+                    ArgumentPolicy(arg_name="sql", match_type="regex", pattern="["),
+                ]),
+            ]},
+        ))
+        with pytest.raises(McpError, match="sql"):
+            engine.check_permission("db", "query", {"sql": "select 1"})
+
+    def test_a_tool_pattern_that_cannot_compile_matches_nothing(self):
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"fs": [ToolPermission(name="[z-a]"), ToolPermission(name="read_file")]},
+        ))
+        assert engine.check_permission("fs", "read_file")
+        with pytest.raises(McpError, match="not allowed"):
+            engine.check_permission("fs", "write_file")
+
+    def test_an_argument_pattern_that_cannot_compile_matches_nothing(self):
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"fs": [
+                ToolPermission(name="read_file", policies=[
+                    ArgumentPolicy(arg_name="path", match_type="glob", pattern="[z-a]"),
+                ]),
+                ToolPermission(name="read_file"),
+            ]},
+        ))
+        assert engine.check_permission("fs", "read_file", {"path": "/x"})
+
+    def test_an_argument_pattern_that_cannot_compile_denies_alone(self):
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"fs": [ToolPermission(name="read_file", policies=[
+                ArgumentPolicy(arg_name="path", match_type="glob", pattern="[z-a]"),
+            ])]},
+        ))
+        with pytest.raises(McpError, match="path"):
+            engine.check_permission("fs", "read_file", {"path": "z"})
+
+    def test_an_unusable_pattern_is_logged_once(self, caplog):
+        from steerholm import permissions
+        permissions._warn_unusable.cache_clear()
+        engine = PermissionEngine(AgentPolicy(
+            agent_id="agent",
+            permissions={"db": [ToolPermission(name="query", policies=[
+                ArgumentPolicy(arg_name="sql", match_type="regex", pattern="("),
+            ])]},
+        ))
+        with caplog.at_level("WARNING", logger="steerholm.permissions"):
+            for _ in range(3):
+                with pytest.raises(McpError):
+                    engine.check_permission("db", "query", {"sql": "x"})
+        assert [r.getMessage() for r in caplog.records].count(
+            caplog.records[0].getMessage()) == 1
+        assert "'('" in caplog.records[0].getMessage()
+
+
+class TestNegatedClassEndingInDash:
+    # The `-` is literal and must not run into the separator after it.
+    def test_it_is_a_usable_pattern(self):
+        assert glob_error("[!a-]") is None
+
+    def test_it_excludes_only_what_it_names(self):
+        assert glob_matches("[!+-]", ",")
+        assert glob_matches("[!+-]", ".")
+        assert not glob_matches("[!+-]", "-")
+        assert not glob_matches("[!+-]", "+")
 
 
 class TestRegexAnchoring:

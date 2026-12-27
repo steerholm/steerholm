@@ -410,31 +410,48 @@ class SteerholmGateway:
         return all_tools
 
     async def _resolve_tool_server(self, policy: AgentPolicy, tool_name: str):
-        """(the granted server that has `tool_name`, granted servers that did not answer).
+        """(the granted server that has `tool_name`, granted servers that did not
+        answer and have a grant for the tool).
 
         The second matters when the first is None: a server that is down — its
         process gone, or not running at all — may be the one with the tool, so
         "not found" would report an outage as a policy denial.
+
+        A server whose grants match the tool is the one, as in the tool list.
+        One that has the tool but no grant for it is returned only when no
+        other could be, so the call is denied as not allowed there. A server
+        that did not answer counts only with a grant for the tool: without one
+        it could not have allowed the call.
         """
         names = {s.id: s.name for s in self.config_manager.list_servers() if s.id}
-        unreachable = []
-        for server_id in policy.permissions:
+        down_with_grant = []   # servers that did not answer and have a grant for the tool
+        ungranted_tool = None
+        for server_id, grants in policy.permissions.items():
             server_name = names.get(server_id)
             if server_name is None:
                 continue  # the granted server no longer exists
+            granted = any(glob_matches(perm.name, tool_name) for perm in grants)
             process = self.daemon.get_shared_process(server_name)
             if not (process and process.session):
-                unreachable.append(server_name)
+                if granted:
+                    down_with_grant.append(server_name)
                 continue
             try:
                 server_tools = await process.list_tools()
             except Exception as e:
                 logger.error(f"Error listing tools from {server_name}: {e}")
-                unreachable.append(server_name)
+                if granted:
+                    down_with_grant.append(server_name)
                 continue
             if any(tool.name == tool_name for tool in server_tools.tools):
-                return server_name, unreachable
-        return None, unreachable
+                if granted:
+                    return server_name, []
+                ungranted_tool = ungranted_tool or server_name
+        if down_with_grant:
+            return None, down_with_grant
+        if ungranted_tool:
+            return ungranted_tool, []
+        return None, []   # no server that did not answer could have allowed it
 
     def _ungranted_server_with_tool(self, policy: AgentPolicy, tool_name: str) -> Optional[str]:
         """A running server the agent is not granted that offers `tool_name`, from
@@ -466,8 +483,8 @@ class SteerholmGateway:
             if not server_name and unreachable:
                 # Logged as an error against that server, not as a denial.
                 server_name = ", ".join(unreachable)
-                reason = (f"Tool '{name}' was not found on the servers that answered; "
-                          f"{server_name} did not answer.")
+                reason = (f"No server that answered has tool '{name}' with a grant "
+                          f"for it; {server_name} did not answer.")
                 raise server_unavailable(server_name)
             if not server_name:
                 # The agent is told only that it has no such tool: naming a server

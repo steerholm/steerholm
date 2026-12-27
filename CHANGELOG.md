@@ -53,6 +53,25 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 ### Fixed
 
+- Grants on a tool are additive, as documented: a call is allowed when any of
+  the agent's grants on that server that match the tool accepts its arguments.
+  Before, only the first matching grant was checked, so a later, wider grant
+  could be ignored.
+- A tool that more than one granted server provides is called on the server
+  whose grants match the tool's name. Before, the call went to the first
+  granted server with a tool of that name and could be denied there, although
+  the agent was shown the tool. If the server whose grants match is down, the
+  call reports it unavailable rather than being denied on another; a down
+  server without a grant for the tool no longer makes a call it could not have
+  allowed report it unavailable.
+- `holm grant` refuses a `--tool` pattern, or an `--args` pattern or regular
+  expression, that cannot be used, such as `[z-a]`. Before, it was accepted,
+  and calls it applied to failed with an error instead of being checked against
+  the agent's other grants. One already in a policy now matches nothing, and
+  the daemon's log says so.
+- A negated class ending in `-`, such as `[!a-]`, matches as it reads. Before,
+  the `-` ran into the separator after it: `[!a-]` could not be used, and
+  `[!+-]` also refused `,` and `.`.
 - When the daemon shuts down it stops its MCP servers as MCP defines, closing
   their input and ending any that don't exit along with what they started.
   Before, it killed each server's main process only, which could leave the

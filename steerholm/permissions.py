@@ -1,9 +1,13 @@
+import logging
 import re
 import sys
 from functools import lru_cache
-from typing import Dict, Any, Optional, List
-from .models import AgentPolicy, ToolPermission, ArgumentPolicy
+from typing import Dict, Any, List, Optional
+from mcp.shared.exceptions import McpError
+from .models import AgentPolicy, ArgumentPolicy
 from .errors import authorization_denied
+
+logger = logging.getLogger("steerholm.permissions")
 
 
 class PermissionEngine:
@@ -26,21 +30,22 @@ class PermissionEngine:
 
         allowed_tools = self.policy.permissions[server_id]
 
-        matched_permission: Optional[ToolPermission] = None
-        for perm in allowed_tools:
-            if glob_matches(perm.name, tool_name):
-                matched_permission = perm
-                break
-
-        if not matched_permission:
+        matching = [perm for perm in allowed_tools if glob_matches(perm.name, tool_name)]
+        if not matching:
             raise authorization_denied(
                 f"Tool '{tool_name}' on server '{server_name or server_id}' is not allowed."
             )
 
-        if matched_permission.policies:
-            self._enforce_policies(matched_permission.policies, arguments or {})
-
-        return True
+        # Grants are additive: the call is allowed if any matching grant's
+        # argument rules pass. If none do, the first one's denial is raised.
+        first_denial = None
+        for perm in matching:
+            try:
+                self._enforce_policies(perm.policies or [], arguments or {})
+                return True
+            except McpError as denial:
+                first_denial = first_denial or denial
+        raise first_denial
 
     def _enforce_policies(
         self, policies: List[ArgumentPolicy], arguments: Dict[str, Any]
@@ -62,15 +67,47 @@ class PermissionEngine:
 
     def _match_policy(self, policy: ArgumentPolicy, value: str) -> bool:
         if policy.match_type == "regex":
-            return bool(re.match(policy.pattern, value))
+            try:
+                return bool(re.match(policy.pattern, value))
+            except re.error as e:
+                _warn_unusable("regular expression", policy.pattern, str(e))
+                return False  # a pattern that cannot compile matches nothing
         return glob_matches(policy.pattern, value)
+
+
+@lru_cache(maxsize=128)
+def _warn_unusable(kind: str, pattern: str, error: str) -> None:
+    """Say once, per pattern, that a stored grant's pattern matches nothing.
+    `holm grant` refuses these; one can still come from an older version."""
+    logger.warning("The %s %r in a grant cannot be used (%s), so it matches "
+                   "nothing. Revoke the grant and grant a corrected pattern.", kind, pattern, error)
 
 
 _SEGMENT_SEPARATORS = re.compile(r"[/\\]")
 
 
+_NEVER = re.compile(r"(?!)")
+
+
 @lru_cache(maxsize=512)
 def _glob_regex(pattern: str, windows: bool) -> "re.Pattern[str]":
+    try:
+        return _compile_glob(pattern, windows)
+    except re.error as e:
+        _warn_unusable("pattern", pattern, e.msg)
+        return _NEVER  # a pattern that cannot compile matches nothing
+
+
+def glob_error(pattern: str) -> Optional[str]:
+    """Why `pattern` cannot be used as a glob, or None if it can."""
+    try:
+        _compile_glob(pattern, sys.platform == "win32")
+    except re.error as e:
+        return e.msg   # its position is in the translated regex, not the pattern
+    return None
+
+
+def _compile_glob(pattern: str, windows: bool) -> "re.Pattern[str]":
     """`*` and `?` within one level, `**` across levels, `[...]` a class.
 
     fnmatch was used here, and its `*` crosses `/`: `/srv/*` allowed
@@ -98,6 +135,10 @@ def _glob_regex(pattern: str, windows: bool) -> "re.Pattern[str]":
             # Everything literal but range dashes — as fnmatch has it, `^` is not
             # negation (`!` is) and `&&`/`~~`/`||` are not set operations.
             chars = "".join(c if c == "-" else re.escape(c) for c in body)
+            # A trailing `-` is literal; escaped, it cannot form a range with
+            # the separators a negated class appends (`[!a-]` as `[^a-/]`).
+            if chars.endswith("-"):
+                chars = chars[:-1] + r"\-"
             # A negated class never matches a separator, or `[!a]` could step
             # across a level the way `*` used to.
             out.append(f"[^{chars}/\\\\]" if negate and windows
