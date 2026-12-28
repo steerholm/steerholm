@@ -11,6 +11,17 @@
     "skipped": 219
   },
   {
+    "run_number": 102,
+    "run_id": "52307701481",
+    "date": "2026-12-28T14:02:31Z",
+    "ref": "ci/update-path-split",
+    "commit": "d5ebeb87fcf355f420575c88704636470b559d4f",
+    "trigger": "workflow_dispatch",
+    "passed": 2856,
+    "failed": 0,
+    "skipped": 269
+  },
+  {
     "run_number": 101,
     "run_id": "52149918982",
     "date": "2026-12-27T19:24:28Z",

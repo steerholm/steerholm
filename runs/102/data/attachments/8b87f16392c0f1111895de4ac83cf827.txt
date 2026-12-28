@@ -1,0 +1,3 @@
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 1.
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 2.
+INFO     steerholm.migrations:__init__.py:242 Applied schema migration 2.
