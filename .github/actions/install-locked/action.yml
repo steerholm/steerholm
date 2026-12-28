@@ -1,0 +1,28 @@
+name: Install from uv.lock
+description: >-
+  Install Steerholm and exactly the dependency versions in uv.lock (hashes
+  checked) into the Python that actions/setup-python set up, with pip.
+inputs:
+  export-args:
+    description: "What to install besides the dependencies, as uv export arguments (`--extra dev`, `--group build`)"
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.13.12"
+        require-checksums: "true"
+        enable-cache: false
+    - name: Install the locked versions
+      shell: bash
+      env:
+        EXPORT_ARGS: ${{ inputs.export-args }}
+      run: |
+        # --locked: fail when uv.lock no longer matches pyproject.toml (fix:
+        # `uv lock`, commit uv.lock), so nothing is built from a stale lock.
+        # shellcheck disable=SC2086
+        uv export --locked --no-emit-project --no-header $EXPORT_ARGS -o "$RUNNER_TEMP/requirements.txt"
+        python -m pip install --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+        # The locked setuptools builds Steerholm itself, not the newest one.
+        python -m pip install --no-deps --no-build-isolation -e .

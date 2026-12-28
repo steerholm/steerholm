@@ -5,10 +5,21 @@
 ```bash
 git clone https://github.com/steerholm/steerholm.git
 cd steerholm
-uv venv
+uv sync --extra dev
 source .venv/bin/activate    # or .venv\Scripts\activate on Windows
-uv pip install -e ".[dev]"
 ```
+
+`uv sync` installs the versions in `uv.lock`, the same ones CI tests and the
+release binaries contain.
+
+## Dependencies
+
+`uv.lock` records the exact version of every dependency. It needs uv 0.13
+(`required-version` in `pyproject.toml`, the version CI uses). After changing
+dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` with the
+change; CI fails when the two don't match. To move to newer versions, run
+`uv lock --upgrade` (or `uv lock --upgrade-package <name>`) and commit the
+result on its own.
 
 ## Running Tests
 

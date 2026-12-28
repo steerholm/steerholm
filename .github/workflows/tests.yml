@@ -66,8 +66,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install
-        run: pip install -e ".[dev]" keyrings.alt
+      - name: Install dependencies (uv.lock)
+        uses: ./.github/actions/install-locked
+        with:
+          export-args: --extra dev
       - name: Unit + integration
         run: python -m pytest tests/unit tests/integration --alluredir=allure-results -q
       - uses: actions/upload-artifact@v4
@@ -96,8 +98,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install
-        run: pip install -e ".[dev]"
+      - name: Install dependencies (uv.lock)
+        uses: ./.github/actions/install-locked
+        with:
+          export-args: --extra dev
       - name: Create a throwaway owner
         if: runner.os != 'Windows'
         run: |
@@ -205,8 +209,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Install
-        run: pip install -e ".[dev]" keyrings.alt
+      - name: Install dependencies (uv.lock)
+        uses: ./.github/actions/install-locked
+        with:
+          export-args: --extra dev
       - name: Pre-warm npx downstream (cache the package off the timed path)
         run: timeout 120 npx -y @modelcontextprotocol/server-everything </dev/null >/dev/null 2>&1 || true
       - name: E2E (protocol)
@@ -242,8 +248,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install scenario deps
-        run: pip install -e ".[dev]"
+      - name: Install dependencies (uv.lock)
+        uses: ./.github/actions/install-locked
+        with:
+          export-args: --extra dev
       - uses: actions/download-artifact@v4
         with:
           name: steerholm-${{ matrix.platform }}
@@ -294,8 +302,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install scenario deps
-        run: pip install -e ".[dev]"
+      - name: Install dependencies (uv.lock)
+        uses: ./.github/actions/install-locked
+        with:
+          export-args: --extra dev
       - uses: actions/download-artifact@v4
         with:
           name: steerholm-${{ matrix.os.platform }}

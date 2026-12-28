@@ -29,10 +29,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
-        run: |
-          pip install -e .
-          pip install pyinstaller keyrings.alt
+      - name: Install dependencies (uv.lock)
+        uses: ./.github/actions/install-locked
+        with:
+          export-args: --group build
 
       # keyrings.alt is collected because MIGRATION m0002 needs to read it.
       #
