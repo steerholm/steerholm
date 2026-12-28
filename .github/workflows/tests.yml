@@ -331,9 +331,14 @@ jobs:
   # the gh-pages branch (keeping prior runs), and regenerate the landing page.
   # Dispatch-only: PRs and nightly runs do not publish.
   report:
-    # `upgrade` is skipped unless the update paths run; a skipped need would
-    # skip the report too, so only a failure or cancellation stops it.
-    if: "!failure() && !cancelled() && github.event_name == 'workflow_dispatch'"
+    # `upgrade` is skipped unless the update paths run, and a skipped need would
+    # skip the report too, so each need is checked: all passed, `upgrade` may
+    # also be skipped. (A job cancelled for want of a runner is no failure().)
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' &&
+      needs.tests.result == 'success' && needs.spawner-root.result == 'success' &&
+      needs.e2e-protocol.result == 'success' && needs.e2e-installed.result == 'success' &&
+      (needs.upgrade.result == 'success' || needs.upgrade.result == 'skipped')
     needs: [tests, spawner-root, e2e-protocol, e2e-installed, upgrade]
     runs-on: ubuntu-latest
     timeout-minutes: 15
