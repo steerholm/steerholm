@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 104,
+    "run_id": "52314323324",
+    "date": "2026-12-28T15:53:21Z",
+    "ref": "ci/update-path-split",
+    "commit": "40438295c30b336cc5790742fc2d0e79b6718604",
+    "trigger": "workflow_dispatch",
+    "passed": 2970,
+    "failed": 0,
+    "skipped": 272
+  },
+  {
     "run_number": 103,
     "run_id": "52307714840",
     "date": "2026-12-28T14:00:32Z",
