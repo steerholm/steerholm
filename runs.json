@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 106,
+    "run_id": "52391290532",
+    "date": "2026-12-28T22:28:48Z",
+    "ref": "build/uv-lock",
+    "commit": "462395d0e012f27fb8aec52188749ea1521d1333",
+    "trigger": "workflow_dispatch",
+    "passed": 2970,
+    "failed": 0,
+    "skipped": 272
+  },
+  {
     "run_number": 105,
     "run_id": "52314337854",
     "date": "2026-12-28T17:33:35Z",
