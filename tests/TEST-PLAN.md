@@ -59,13 +59,13 @@ runners and needs first-run iteration. Not a PR gate yet.
 ⁴ `list servers`/`show server`/`list agents`/`show agent` are asserted;
 `remove server` is not yet.
 ⁵ The `self-update` job: the release before the latest updates itself to the
-latest with its own `holm update`; run when the Tests workflow runs on main and
-nightly, not on branches.
+latest with its own `holm update`; run only when the Tests workflow is
+dispatched on main; not on pull requests or other branches.
 
 The honest summary: **L0–L6, L8 (foreground), L9, L11 are real and (on Linux)
 locally validated. The remaining true-service paths (L7, L8s) are written,
 lint-clean, and wired as manual `workflow_dispatch` jobs — they still need a
-first real-runner pass before we trust them. L10 runs on main and nightly
+first real-runner pass before we trust them. L10 runs on main
 (⁵).**
 
 ---
@@ -294,7 +294,7 @@ Status: **PARTIAL**.
 
 ---
 
-## L10 — Self-update (GAP)
+## L10 — Self-update
 
 Purpose: prove `holm update` really replaces a running install, on each OS,
 including the Windows running-exe lock that unit tests cannot reach.
@@ -305,12 +305,13 @@ Planned scenarios:
 - **High-fidelity (recommended):** install the previous real release, run
   `holm update` to the latest real release, assert version bump and that
   the binary still works. Zero mocking; exercises real checksum verification
-  and binary replacement. Runs on tag / on demand (needs real releases).
+  and binary replacement. Runs when the Tests workflow is dispatched on main
+  (the `self-update` job; needs real releases).
 - **Pre-merge (optional):** stage a local "release" and point the updater at
   it via a base-override hook; gateable per-PR.
 
-Status: **GAP** for the integration/e2e level (updater *logic* is unit tested
-in L1).
+Status: the high-fidelity scenario is the `self-update` job (⁵); updater
+*logic* is unit tested in L1.
 
 ---
 
@@ -332,11 +333,12 @@ Results are visualized with Allure 3. `allure-pytest` (a dev dependency) makes
 the unit/integration/e2e suites emit Allure results via `--alluredir`, and the
 smoke scenario emits its own Allure result file (each check becomes a step) when
 run with `--alluredir`. In CI, every result-producing job uploads its
-`allure-results-*` artifact; the `report` job in `test-matrix.yml` aggregates
+`allure-results-*` artifact; the `report` job in `tests.yml` aggregates
 them and runs `allure generate` (config in `allurerc.mjs`).
 
 The matrix runs on `pull_request` (validation only — no publish) and on
-`workflow_dispatch`. Each **dispatched** run's report is published to
+`workflow_dispatch`. Each **dispatched** run whose jobs all passed (`upgrade`
+may be skipped) has its report published to
 **`runs/<run-number>/` on the `gh-pages` branch** (prior runs are kept via
 `keep_files`). A **landing page**
 at the site root lists every run in a table — Run, Date (UTC), Ref, Commit,
@@ -375,7 +377,7 @@ In priority order:
    (`workflow_dispatch`), but the headless service start (systemd `--user`
    env+linger on Linux, launchd headless on macOS) is unproven. Run it, watch,
    iterate; only then move it onto the PR gate.
-2. **L10 self-update** — the `self-update` job runs on main and nightly; it
+2. **L10 self-update** — the `self-update` job runs on main; it
    needs a published release to update *from* and *to*.
 3. **L9 `remove server`** — add an assertion for the one remaining uncovered command.
 4. **release.yml reusable-build refactor** — verify via a `workflow_dispatch`

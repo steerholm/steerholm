@@ -7,14 +7,14 @@ name: Tests
 #                 installed Steerholm and its service-managed daemon, then uninstall
 # All stages run every time, except the update paths (below). Allure results
 # are grouped parentSuite=OS, suite=phase. The report publishes only on manual
-# dispatch.
+# dispatch, and only when every job it needs passed (`upgrade` may be skipped).
 #
 # The update paths change rarely and are the slowest to get runners for.
-# `upgrade` runs when the workflow is run on main, nightly, and when asked for
+# `upgrade` runs when the workflow is dispatched on main and when asked for
 # (`gh workflow run tests.yml --ref <branch> -f update_paths=true`).
 # `self-update` updates the release before the latest to the latest: it tests
 # the published releases, not the commit under test, so it runs only when the
-# workflow is run on main and nightly. Run the workflow on main before tagging.
+# workflow is dispatched on main. Dispatch the workflow on main before tagging.
 
 on:
   pull_request:
@@ -24,8 +24,6 @@ on:
         description: "Also run the upgrade job on this branch"
         type: boolean
         default: false
-  schedule:
-    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -278,7 +276,7 @@ jobs:
   # github.com, so a stand-in answers for it (tests/ci/github_standin.py).
   upgrade:
     needs: build
-    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.update_paths
+    if: github.ref == 'refs/heads/main' || inputs.update_paths
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -329,7 +327,7 @@ jobs:
 
   # Generate this run's Allure 3 report, publish it under runs/<run-number>/ on
   # the gh-pages branch (keeping prior runs), and regenerate the landing page.
-  # Dispatch-only: PRs and nightly runs do not publish.
+  # Dispatch-only, and only when every job it needs passed: PRs do not publish.
   report:
     # `upgrade` is skipped unless the update paths run, and a skipped need would
     # skip the report too, so each need is checked: all passed, `upgrade` may
@@ -395,9 +393,9 @@ jobs:
 
   # Real self-update between published releases (network path): the release
   # before the latest updates itself to the latest. It tests the published
-  # releases, not this commit, so only on main and nightly.
+  # releases, not this commit, so only when dispatched on main.
   self-update:
-    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
