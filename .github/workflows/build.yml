@@ -1,6 +1,6 @@
 name: Build
 
-# Reusable binary build shared by release.yml and test-matrix.yml so the
+# Reusable binary build shared by release.yml and tests.yml so the
 # packaging definition lives in exactly one place.
 on:
   workflow_call:

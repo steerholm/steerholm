@@ -5,12 +5,27 @@ name: Tests
 #   2. build    — build the binaries on all three OSes
 #   3. e2e      — run the real install script on those binaries and live-test the
 #                 installed Steerholm and its service-managed daemon, then uninstall
-# All stages gate PRs. Allure results are grouped parentSuite=OS, suite=phase.
-# The report publishes only on manual dispatch.
+# All stages run every time, except the update paths (below). Allure results
+# are grouped parentSuite=OS, suite=phase. The report publishes only on manual
+# dispatch.
+#
+# The update paths change rarely and are the slowest to get runners for.
+# `upgrade` runs when the workflow is run on main, nightly, and when asked for
+# (`gh workflow run tests.yml --ref <branch> -f update_paths=true`).
+# `self-update` updates the release before the latest to the latest: it tests
+# the published releases, not the commit under test, so it runs only when the
+# workflow is run on main and nightly. Run the workflow on main before tagging.
 
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      update_paths:
+        description: "Also run the upgrade job on this branch"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -263,6 +278,7 @@ jobs:
   # github.com, so a stand-in answers for it (tests/ci/github_standin.py).
   upgrade:
     needs: build
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main' || inputs.update_paths
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -313,9 +329,11 @@ jobs:
 
   # Generate this run's Allure 3 report, publish it under runs/<run-number>/ on
   # the gh-pages branch (keeping prior runs), and regenerate the landing page.
-  # Dispatch-only: PRs run the suite as validation but do not publish.
+  # Dispatch-only: PRs and nightly runs do not publish.
   report:
-    if: github.event_name == 'workflow_dispatch'
+    # `upgrade` is skipped unless the update paths run; a skipped need would
+    # skip the report too, so only a failure or cancellation stops it.
+    if: "!failure() && !cancelled() && github.event_name == 'workflow_dispatch'"
     needs: [tests, spawner-root, e2e-protocol, e2e-installed, upgrade]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -370,9 +388,11 @@ jobs:
           publish_branch: gh-pages
           keep_files: true
 
-  # Real self-update against published releases (network path). Dispatch-only.
+  # Real self-update between published releases (network path): the release
+  # before the latest updates itself to the latest. It tests the published
+  # releases, not this commit, so only on main and nightly.
   self-update:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -387,40 +407,58 @@ jobs:
       # The tag comes from an authenticated lookup and is pinned, so the Unix
       # installer makes no GitHub API call of its own: unauthenticated calls
       # from shared runner addresses are rate-limited (HTTP 403).
-      - name: Resolve the latest published release
+      - name: Resolve the latest published release and the one before it
         id: latest
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)" >> "$GITHUB_OUTPUT"
-      - name: Install previous release then update (Unix)
+        run: |
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases \
+            --exclude-drafts --limit 2 --json tagName -q '.[].tagName')
+          echo "tag=$(sed -n 1p <<<"$tags")" >> "$GITHUB_OUTPUT"
+          echo "previous=$(sed -n 2p <<<"$tags")" >> "$GITHUB_OUTPUT"
+      - name: Install the previous release, then update to the latest (Unix)
         if: runner.os != 'Windows'
         env:
           TAG: ${{ steps.latest.outputs.tag }}
+          PREVIOUS: ${{ steps.latest.outputs.previous }}
+          # For the update's installer too, which the updater runs.
+          STEERHOLM_NO_SERVICE: "1"
         run: |
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/install.sh" \
-            | STEERHOLM_NO_SERVICE=1 STEERHOLM_VERSION="$TAG" bash
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREVIOUS}/install.sh" \
+            | STEERHOLM_VERSION="$PREVIOUS" bash
           BIN="$HOME/.local/bin/holm"
-          "$BIN" version
+          [ "$("$BIN" version)" = "${PREVIOUS#v}" ]
           "$BIN" update --check
-          "$BIN" update --yes
-          "$BIN" version
-      - name: Install previous release then update (Windows)
+          # From 0.1.0 / 0.1.1 the installer ends the old updater whether or not
+          # it succeeded, so it exits 143 (as in tests/ci/upgrade.sh), and only
+          # its last line says the install completed.
+          rc=0; out="$("$BIN" update --yes 2>&1)" || rc=$?
+          echo "$out"
+          case "$PREVIOUS" in v0.1.0|v0.1.1) want=143 ;; *) want=0 ;; esac
+          [ "$rc" = "$want" ] || { echo "holm update exited $rc, expected $want"; exit 1; }
+          [ "$want" = 0 ] || grep -q "^Updated Steerholm to " <<<"$out" \
+            || { echo "The update's installer did not complete."; exit 1; }
+          [ "$("$BIN" version)" = "${TAG#v}" ] || { echo "Still $("$BIN" version), expected ${TAG#v}"; exit 1; }
+      - name: Install the previous release, then update to the latest (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           TAG: ${{ steps.latest.outputs.tag }}
+          PREVIOUS: ${{ steps.latest.outputs.previous }}
         run: |
           # Otherwise a failing native command does not stop the script, and
           # only the last one's exit code decides the step.
           $PSNativeCommandUseErrorActionPreference = $true
           $env:STEERHOLM_NO_SERVICE = "1"
-          $env:STEERHOLM_VERSION = $env:TAG
+          $env:STEERHOLM_VERSION = $env:PREVIOUS
           $installer = Join-Path $env:RUNNER_TEMP "install.ps1"
-          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/install.ps1" -OutFile $installer
+          Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:PREVIOUS/install.ps1" -OutFile $installer
           powershell -ExecutionPolicy Bypass -File $installer
           $bin = Join-Path $env:LOCALAPPDATA "steerholm\bin\holm.exe"
-          & $bin version
+          $before = (& $bin version | Out-String).Trim()
+          if ($before -ne $env:PREVIOUS.TrimStart('v')) { throw "Installed $before, expected $($env:PREVIOUS.TrimStart('v'))" }
           & $bin update --check
           & $bin update --yes
-          & $bin version
+          $after = (& $bin version | Out-String).Trim()
+          if ($after -ne $env:TAG.TrimStart('v')) { throw "Still $after, expected $($env:TAG.TrimStart('v'))" }

@@ -47,22 +47,26 @@ be validated on this Linux host). "validated" = exercised locally.
 | L8 End-user usage (installed, foreground) | real user path | DONE² | CI-only | CI-only |
 | L8s End-user usage (installed + service) | real service path | DISPATCH³ | DISPATCH³ | DISPATCH³ |
 | L9 Full CLI surface | every command behaves | DONE⁴ | CI-only | CI-only |
-| L10 Self-update | `holm update` really updates | DISPATCH³ | DISPATCH³ | DISPATCH³ |
+| L10 Self-update | `holm update` really updates | MAIN⁵ | MAIN⁵ | MAIN⁵ |
 | L11 Uninstall | clean removal | DONE² | CI-only | CI-only |
 
 ¹ L3 runs only on the ubuntu runner (needs Node/npx); the hermetic scenario
 covers macOS/Windows protocol behavior.
 ² Validated locally on this Linux host (install script + scenario + uninstall).
 ³ Built and lint-clean, but `workflow_dispatch`-gated and **not yet run** — the
-headless service path and real-update path can only be validated on real
-runners and need first-run iteration. Not a PR gate yet.
+headless service path can only be validated on real
+runners and needs first-run iteration. Not a PR gate yet.
 ⁴ `list servers`/`show server`/`list agents`/`show agent` are asserted;
 `remove server` is not yet.
+⁵ The `self-update` job: the release before the latest updates itself to the
+latest with its own `holm update`; run when the Tests workflow runs on main and
+nightly, not on branches.
 
 The honest summary: **L0–L6, L8 (foreground), L9, L11 are real and (on Linux)
-locally validated. The remaining true-service paths (L7, L8s, L10) are written,
+locally validated. The remaining true-service paths (L7, L8s) are written,
 lint-clean, and wired as manual `workflow_dispatch` jobs — they still need a
-first real-runner pass before we trust them.**
+first real-runner pass before we trust them. L10 runs on main and nightly
+(⁵).**
 
 ---
 
@@ -371,8 +375,8 @@ In priority order:
    (`workflow_dispatch`), but the headless service start (systemd `--user`
    env+linger on Linux, launchd headless on macOS) is unproven. Run it, watch,
    iterate; only then move it onto the PR gate.
-2. **L10 self-update** — `self-update` job exists (`workflow_dispatch`); needs a
-   published release to update *from* and *to*, so it runs post-release.
+2. **L10 self-update** — the `self-update` job runs on main and nightly; it
+   needs a published release to update *from* and *to*.
 3. **L9 `remove server`** — add an assertion for the one remaining uncovered command.
 4. **release.yml reusable-build refactor** — verify via a `workflow_dispatch`
    build before the next real tagged release.
