@@ -1,9 +1,10 @@
-"""GitHub and steerholm.ai, as `holm update` and the install scripts reach them,
-serving a build of ours as the latest release.
+"""GitHub, steerholm.ai and releases.steerholm.ai, as `holm update` and the
+install scripts reach them, serving a build of ours as the latest release.
 
 Every released updater (0.1.0 – 0.1.2) is pinned to api.github.com and
-github.com, and later ones and the scripts go through steerholm.ai's
-redirects, so the only way to upgrade one to an unreleased build the way a
+github.com; later ones and the scripts look releases up through
+releases.steerholm.ai's redirects, and the scripts themselves come from
+steerholm.ai. So the only way to upgrade one to an unreleased build the way a
 user will is to answer for those names. The CI job points them here through
 /etc/hosts, and trusts this server's certificate through the system's store.
 
@@ -18,9 +19,10 @@ Serves, for one release tag (by the Host it was asked for):
     /steerholm/steerholm/releases/latest/download/<f>   go to its own file host
   release-assets.githubusercontent.com
     /<f>                                              a file of it
-  steerholm.ai, as its Cloudflare redirect rules do
+  releases.steerholm.ai, as its Cloudflare redirect rules do
     /latest                  -> github.com/.../releases/latest
     /download/<tag>/<f>      -> github.com/.../releases/download/<tag>/<f>
+  steerholm.ai, as its Cloudflare redirect rules do
     /install.sh and the like -> github.com/.../releases/latest/download/<f>
 
 Usage: github_standin.py --dir RELEASE_DIR --tag v9.9.9 --cert C --key K [--port 443]
@@ -65,11 +67,12 @@ def main() -> None:
             self._body = body
             path = self.path.split("?")[0]
             host = (self.headers.get("Host") or "").split(":")[0]
-            if host == "steerholm.ai":
+            if host == "releases.steerholm.ai":
                 if path == "/latest":
                     return self._redirect(f"{gh}/latest")
                 if path.startswith("/download/"):
                     return self._redirect(f"{gh}{path}")
+            elif host == "steerholm.ai":
                 if path in scripts:
                     return self._redirect(f"{gh}/latest/download{path}")
             elif path in (f"/repos/{REPO}/releases/latest", f"/repos/{REPO}/releases/tags/{args.tag}"):

@@ -18,8 +18,9 @@ if ($PSVersionTable.PSEdition -eq 'Desktop' -and $env:PSModulePath -match '\\Pow
     ) -join ';'
 }
 
-# Every download goes through steerholm.ai, which redirects to the files.
-$Site = "https://steerholm.ai"
+# Every lookup and download goes through releases.steerholm.ai, which
+# redirects to the files.
+$Releases = "https://releases.steerholm.ai"
 $Platform = "windows-x64"
 # A folder of the administrators': the spawner's service runs from it as SYSTEM.
 $installDir = Join-Path $env:ProgramFiles "Steerholm"
@@ -97,12 +98,13 @@ try {
             $tag = "v" + ($env:STEERHOLM_VERSION -replace '^v', '')
         } else {
             Info "Finding the latest release..."
-            # steerholm.ai/latest redirects to the latest release's page, whose
-            # address ends in its tag. HEAD: only the address is needed.
-            # How the page itself answers doesn't matter once its address names the tag.
+            # releases.steerholm.ai/latest redirects to the latest release's
+            # page, whose address ends in its tag. HEAD: only the address is
+            # needed. How the page itself answers doesn't matter once its
+            # address names the tag.
             $lookupError = $null
             try {
-                $response = (Invoke-WebRequest -Uri "$Site/latest" -Method Head -UseBasicParsing).BaseResponse
+                $response = (Invoke-WebRequest -Uri "$Releases/latest" -Method Head -UseBasicParsing).BaseResponse
             } catch {
                 $lookupError = $_
                 $response = $_.Exception.Response
@@ -112,7 +114,7 @@ try {
             if ($final -match '/releases/tag/([^/]+)/?$') {
                 $tag = $Matches[1]
             } elseif ($lookupError) {
-                Fail "Could not reach $Site to find the latest release ($($lookupError.Exception.Message)). Check your connection and try again."
+                Fail "Could not reach $Releases to find the latest release ($($lookupError.Exception.Message)). Check your connection and try again."
             } else {
                 Fail "Could not determine the latest release."
             }
@@ -121,7 +123,7 @@ try {
 
         Info "Downloading $tag..."
         try {
-            Invoke-WebRequest -Uri "$Site/download/$tag/$assetName" -OutFile "$tmpDir\release.zip" -UseBasicParsing
+            Invoke-WebRequest -Uri "$Releases/download/$tag/$assetName" -OutFile "$tmpDir\release.zip" -UseBasicParsing
         } catch {
             Fail "Could not download $assetName for $tag ($($_.Exception.Message)). Check the version and your connection, and try again."
         }
@@ -131,7 +133,7 @@ try {
         # installed unverified. Nothing has been stopped or replaced yet.
         try {
             # For an octet-stream response, .Content is a byte[].
-            $raw = (Invoke-WebRequest -Uri "$Site/download/$tag/checksums.txt" -UseBasicParsing).Content
+            $raw = (Invoke-WebRequest -Uri "$Releases/download/$tag/checksums.txt" -UseBasicParsing).Content
             $checksums = if ($raw -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($raw) } else { $raw }
         } catch {
             Fail "Could not download checksums.txt for $tag, so the download cannot be verified. Nothing was installed; try again."

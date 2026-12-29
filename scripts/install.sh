@@ -27,8 +27,9 @@ case ":${LD_LIBRARY_PATH:-}:" in
         ;;
 esac
 
-# Every download goes through steerholm.ai, which redirects to the files.
-SITE="https://steerholm.ai"
+# Every lookup and download goes through releases.steerholm.ai, which
+# redirects to the files.
+RELEASES="https://releases.steerholm.ai"
 # Where the per-user install of 0.1.x put it: see end_old_updater.
 INSTALL_DIR="${HOME}/.local/bin"
 # A folder of root's own: the root spawner runs it, and /usr/local/bin can be
@@ -121,11 +122,12 @@ else
     if [ -n "${STEERHOLM_VERSION:-}" ]; then
         LATEST="v${STEERHOLM_VERSION#v}"
     else
-        # steerholm.ai/latest redirects to the latest release's page, whose
-        # address ends in its tag. HEAD: only the address is needed. No -f: how
-        # the page itself answers doesn't matter once its address names the tag.
-        FINAL_URL=$(curl -sSIL -o /dev/null -w '%{url_effective}' "${SITE}/latest") \
-            || error "Could not reach ${SITE} to find the latest release. Check your connection and try again."
+        # releases.steerholm.ai/latest redirects to the latest release's page,
+        # whose address ends in its tag. HEAD: only the address is needed. No
+        # -f: how the page itself answers doesn't matter once its address names
+        # the tag.
+        FINAL_URL=$(curl -sSIL -o /dev/null -w '%{url_effective}' "${RELEASES}/latest") \
+            || error "Could not reach ${RELEASES} to find the latest release. Check your connection and try again."
         case "$FINAL_URL" in
             */releases/tag/*) LATEST="${FINAL_URL##*/releases/tag/}"; LATEST="${LATEST%/}" ;;
             *) LATEST="" ;;
@@ -137,8 +139,8 @@ else
 
     info "Downloading ${LATEST}..."
 
-    DOWNLOAD_URL="${SITE}/download/${LATEST}/${ASSET}"
-    CHECKSUM_URL="${SITE}/download/${LATEST}/checksums.txt"
+    DOWNLOAD_URL="${RELEASES}/download/${LATEST}/${ASSET}"
+    CHECKSUM_URL="${RELEASES}/download/${LATEST}/checksums.txt"
 
     curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/release.tar.gz" || error "Could not download ${ASSET} for ${LATEST}. Check the version and your connection, and try again."
 

@@ -296,14 +296,14 @@ def test_run_installer_unsupported(tmp_path):
 
 
 
-# ─── the lookups, against a local site standing in for steerholm.ai ─────
+# ─── the lookups, against a stand-in for releases.steerholm.ai ─────
 
 
 @_pytest.fixture
 def site(monkeypatch):
-    """A local stand-in for steerholm.ai and GitHub: /latest redirects twice, as
-    steerholm.ai -> GitHub's releases/latest -> its tag page does. Records the
-    method and path of every request."""
+    """A local stand-in for releases.steerholm.ai and GitHub: /latest redirects
+    twice, as releases.steerholm.ai -> GitHub's releases/latest -> its tag page
+    does. Records the method and path of every request."""
     import http.server
     import threading
 
@@ -335,6 +335,11 @@ def site(monkeypatch):
     monkeypatch.setattr(_u, "DOWNLOADS", f"{base}/download")
     yield pages, seen
     server.shutdown()
+
+
+def test_the_lookups_go_through_the_releases_host():
+    assert _u.LATEST_URL == "https://releases.steerholm.ai/latest"
+    assert _u.DOWNLOADS == "https://releases.steerholm.ai/download"
 
 
 def test_the_latest_tag_is_read_from_where_latest_leads(site):
@@ -428,5 +433,5 @@ def test_the_installer_and_its_checksums_come_from_the_release(tmp_path, monkeyp
     sha = hashlib.sha256(b"x").hexdigest()
     monkeypatch.setattr(_u, "download_text", lambda url: (fetched.append(url), f"{sha}  install.sh")[1])
     _u.download_installer("v0.9.0", tmp_path, system="Linux")
-    assert fetched == ["https://steerholm.ai/download/v0.9.0/install.sh",
-                       "https://steerholm.ai/download/v0.9.0/checksums.txt"]
+    assert fetched == ["https://releases.steerholm.ai/download/v0.9.0/install.sh",
+                       "https://releases.steerholm.ai/download/v0.9.0/checksums.txt"]

@@ -16,12 +16,13 @@ from . import __version__
 from .childenv import child_env
 
 
-# Every lookup goes through steerholm.ai, which redirects to GitHub's release
-# pages and downloads (web addresses, not GitHub's rate-limited API). Where the
-# files are kept is the redirects' business.
-SITE = "https://steerholm.ai"
-LATEST_URL = f"{SITE}/latest"
-DOWNLOADS = f"{SITE}/download"
+# Every lookup goes through releases.steerholm.ai, which redirects to GitHub's
+# release pages and downloads (web addresses, not GitHub's rate-limited API).
+# Where the files are kept is the redirects' business; a host of its own keeps
+# them apart from the website.
+RELEASES = "https://releases.steerholm.ai"
+LATEST_URL = f"{RELEASES}/latest"
+DOWNLOADS = f"{RELEASES}/download"
 
 
 class UpdateError(RuntimeError):
@@ -144,7 +145,8 @@ def _tag_in(url: str) -> Optional[str]:
 
 def fetch_latest_tag(timeout: float = 30.0) -> str:
     """The latest release's tag (pre-releases are never the latest): the
-    address steerholm.ai/latest leads to names it, so the page is not asked for."""
+    address releases.steerholm.ai/latest leads to names it, so the page is not
+    asked for."""
     try:
         final = _follow(LATEST_URL, timeout, done=_tag_in)
     except urllib.error.HTTPError as e:

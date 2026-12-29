@@ -1654,7 +1654,7 @@ class TestInstallerUndoesAnOldBinarysLibraryPath:
         if shutil.which("bash") is None:
             pytest.skip("needs bash")
         sh = (Path(__file__).resolve().parents[2] / "scripts" / "install.sh").read_text()
-        preamble = sh[:sh.index("\nSITE=")]
+        preamble = sh[:sh.index("\nRELEASES=")]
         probe = preamble + ('\nprintf "%s|%s|%s" "${LD_LIBRARY_PATH-unset}" '
                             '"${LD_LIBRARY_PATH_ORIG-unset}" "$(env | grep -c ^_PYI_)"\n')
         base = {k: v for k, v in os.environ.items()
@@ -1900,8 +1900,9 @@ class TestWindowsInstallerFailures:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
 class TestUnixInstallerFindsTheLatestRelease:
-    """The latest release is where steerholm.ai/latest leads: GitHub's page for
-    it, whose address ends in its tag. A stand-in curl answers for the network."""
+    """The latest release is where releases.steerholm.ai/latest leads: GitHub's
+    page for it, whose address ends in its tag. A stand-in curl answers for the
+    network."""
 
     def _run(self, tmp_path, curl_script):
         import os
@@ -1909,7 +1910,8 @@ class TestUnixInstallerFindsTheLatestRelease:
         from pathlib import Path
         stubs = tmp_path / "stubs"
         stubs.mkdir()
-        (stubs / "curl").write_text("#!/bin/sh\n" + curl_script)
+        # Every call's arguments go to curl.log, so a test can see what was asked for.
+        (stubs / "curl").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/curl.log"\n' + curl_script)
         (stubs / "curl").chmod(0o755)
         _as_uid(stubs, 0)            # Linux: as root, as the system install runs
         env = {k: v for k, v in os.environ.items()
@@ -1931,6 +1933,10 @@ class TestUnixInstallerFindsTheLatestRelease:
         assert rc != 0
         assert "Downloading v9.9.9" in out
         assert "for v9.9.9" in out
+        asked = (tmp_path / "curl.log").read_text()
+        # Both through the releases host: the lookup, then the release's file.
+        assert "https://releases.steerholm.ai/latest" in asked
+        assert "https://releases.steerholm.ai/download/v9.9.9/steerholm-" in asked
 
     def test_the_tag_page_answering_badly_does_not_matter(self, tmp_path):
         # As curl -f does when the last answer is an error (a 429 from GitHub).
@@ -1949,14 +1955,15 @@ class TestUnixInstallerFindsTheLatestRelease:
     def test_an_unreachable_site_says_so(self, tmp_path):
         rc, out = self._run(tmp_path, 'echo "curl: (6) Could not resolve host" >&2\nexit 6\n')
         assert rc != 0
-        assert "Could not reach https://steerholm.ai to find the latest release" in out
+        assert "Could not reach https://releases.steerholm.ai to find the latest release" in out
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows installer, run as an administrator")
 @pytest.mark.parametrize("tag_page", [200, 429])
 def test_windows_installer_reads_the_tag_from_where_latest_leads(tmp_path, tag_page):
-    # A local site stands in for steerholm.ai: /latest redirects to a release
-    # page, and every download is missing, so the run stops after the lookup.
+    # A local site stands in for releases.steerholm.ai: /latest redirects to a
+    # release page, and every download is missing, so the run stops after the
+    # lookup.
     import http.server
     import os
     import shutil
@@ -1994,8 +2001,10 @@ def test_windows_installer_reads_the_tag_from_where_latest_leads(tmp_path, tag_p
                if not k.startswith("_PYI_") and k not in ("STEERHOLM_VERSION", "STEERHOLM_LOCAL_ARCHIVE")}
         env.update(LOCALAPPDATA=str(tmp_path / "local"), APPDATA=str(tmp_path / "roaming"))
         # The script as it is, with its site pointed at the local one.
-        text = script.read_text(encoding="utf-8").replace(
-            '$Site = "https://steerholm.ai"', f'$Site = "{site}"', 1)
+        text = script.read_text(encoding="utf-8")
+        line = '$Releases = "https://releases.steerholm.ai"'
+        assert line in text                  # else the run would reach the real host
+        text = text.replace(line, f'$Releases = "{site}"', 1)
         local = tmp_path / "install.ps1"
         local.write_text(text, encoding="utf-8")
         result = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(local)],

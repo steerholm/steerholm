@@ -33,8 +33,9 @@ env:
   # every runner rather than following whatever secret store the OS offers.
   # Nothing else in Steerholm touches the keyring any more; only m0002 does.
   PYTHON_KEYRING_BACKEND: keyrings.alt.file.PlaintextKeyring
-  # The CLI's update-available check would call the GitHub API on every command;
-  # disable it in CI (shared-runner IPs get rate-limited, and it adds latency).
+  # The CLI's update-available check would look releases up over the network
+  # (releases.steerholm.ai, then github.com); disable it in CI (shared-runner
+  # addresses get rate-limited, and it adds latency).
   STEERHOLM_NO_UPDATE_CHECK: "1"
 
 jobs:
@@ -417,9 +418,10 @@ jobs:
       # gets it. The checkout's installer belongs to the unreleased build and
       # runs steps the published binary does not have (`holm migrate`).
       #
-      # The tag comes from an authenticated lookup and is pinned, so the Unix
-      # installer makes no GitHub API call of its own: unauthenticated calls
-      # from shared runner addresses are rate-limited (HTTP 403).
+      # The tag comes from an authenticated lookup and is pinned, so the
+      # published Unix installer (up to 0.1.2 it asks the GitHub API) makes no
+      # API call of its own: unauthenticated calls from shared runner
+      # addresses are rate-limited (HTTP 403).
       - name: Resolve the latest published release and the one before it
         id: latest
         shell: bash
