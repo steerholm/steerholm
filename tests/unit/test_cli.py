@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from steerholm.main import app
-from steerholm.updater import ReleaseAsset, ReleaseInfo, UpdateError
+from steerholm.updater import ReleaseInfo, UpdateError
 
 # The system install's CLI (see the fixture).
 pytestmark = pytest.mark.usefixtures("system_install")
@@ -49,7 +49,6 @@ def test_package_version_matches_distribution_metadata():
 def test_update_check_reports_available_update():
     info = ReleaseInfo(
         tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
         update_available=True,
     )
 
@@ -64,7 +63,6 @@ def test_update_check_reports_available_update():
 def test_update_reports_up_to_date():
     info = ReleaseInfo(
         tag="v0.1.1",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
         update_available=False,
     )
 
@@ -79,7 +77,6 @@ def test_update_reports_up_to_date():
 def test_update_installs_after_confirmation():
     info = ReleaseInfo(
         tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
         update_available=True,
     )
 
@@ -96,7 +93,6 @@ def test_update_installs_after_confirmation():
 def test_update_yes_skips_confirmation():
     info = ReleaseInfo(
         tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
         update_available=True,
     )
 
@@ -119,7 +115,6 @@ def test_update_reports_errors():
 def test_update_handles_installer_failure():
     info = ReleaseInfo(
         tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
         update_available=True,
     )
 
@@ -145,7 +140,6 @@ def test_update_loads_nothing_once_the_installer_has_run(monkeypatch, outcome):
     # final message's markup imported a module from the replaced binary.
     info = ReleaseInfo(
         tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
         update_available=True,
     )
     refuse = _RefuseImports()

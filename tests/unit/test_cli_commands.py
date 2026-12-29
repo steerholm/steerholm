@@ -959,8 +959,8 @@ def test_notify_update_cache_write_failure_is_silent(tmp_path, monkeypatch):
 
 
 def test_update_check_up_to_date(monkeypatch):
-    from steerholm.updater import ReleaseAsset, ReleaseInfo
-    info = ReleaseInfo(tag="v0.0.1", asset=ReleaseAsset("a", "b"), update_available=False)
+    from steerholm.updater import ReleaseInfo
+    info = ReleaseInfo(tag="v0.0.1", update_available=False)
     monkeypatch.setattr("steerholm.main.update_binary", MagicMock(return_value=info))
     result = runner.invoke(app, ["update", "--check"])
     assert "up to date" in result.output.lower()
@@ -1654,7 +1654,7 @@ class TestInstallerUndoesAnOldBinarysLibraryPath:
         if shutil.which("bash") is None:
             pytest.skip("needs bash")
         sh = (Path(__file__).resolve().parents[2] / "scripts" / "install.sh").read_text()
-        preamble = sh[:sh.index("\nREPO=")]
+        preamble = sh[:sh.index("\nSITE=")]
         probe = preamble + ('\nprintf "%s|%s|%s" "${LD_LIBRARY_PATH-unset}" '
                             '"${LD_LIBRARY_PATH_ORIG-unset}" "$(env | grep -c ^_PYI_)"\n')
         base = {k: v for k, v in os.environ.items()
@@ -1898,14 +1898,10 @@ class TestWindowsInstallerFailures:
         assert "session still open, exit code 1" in result.stdout
 
 
-_REFUSAL_BODY = ('{"message":"API rate limit exceeded for 1.2.3.4. (But here\'s the good news: '
-                 'Authenticated requests get a higher rate limit.)","documentation_url":"https://x"}')
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
-class TestUnixInstallerReportsTheReleaseServer:
-    """Finding the latest release was `curl -f`, which discards the reason a
-    server refused — the user saw only "curl: (22) ... error: 403"."""
+class TestUnixInstallerFindsTheLatestRelease:
+    """The latest release is where steerholm.ai/latest leads: GitHub's page for
+    it, whose address ends in its tag. A stand-in curl answers for the network."""
 
     def _run(self, tmp_path, curl_script):
         import os
@@ -1924,26 +1920,43 @@ class TestUnixInstallerReportsTheReleaseServer:
                                 capture_output=True, text=True, timeout=60)
         return result.returncode, result.stdout + result.stderr
 
-    def test_a_refusal_says_what_the_server_answered(self, tmp_path):
-        body = tmp_path / "body.json"
-        body.write_text(_REFUSAL_BODY)
-        rc, out = self._run(tmp_path, (
-            'while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && cp "' + str(body) + '" "$2"; shift; done\n'
-            'printf 403\n'))
-        assert rc != 0
-        assert ("The release server answered 403: API rate limit exceeded for 1.2.3.4. "
-                "Try again later.") in out
+    # Asked for the address (-w), it prints where the redirects ended; any
+    # download fails, so the run stops right after the lookup.
+    _ENDS_AT = ('case "$*" in *url_effective*) printf %s "{0}"; exit 0 ;; esac\n'
+                'exit 22\n')
 
-    def test_an_unreachable_server_says_so(self, tmp_path):
+    def test_the_tag_is_read_from_where_latest_leads(self, tmp_path):
+        rc, out = self._run(tmp_path, self._ENDS_AT.format(
+            "https://github.com/steerholm/steerholm/releases/tag/v9.9.9"))
+        assert rc != 0
+        assert "Downloading v9.9.9" in out
+        assert "for v9.9.9" in out
+
+    def test_the_tag_page_answering_badly_does_not_matter(self, tmp_path):
+        # As curl -f does when the last answer is an error (a 429 from GitHub).
+        rc, out = self._run(tmp_path, self._ENDS_AT.format(
+            "https://github.com/steerholm/steerholm/releases/tag/v9.9.9").replace(
+            "exit 0 ;;", 'for a; do case "$a" in --*) ;; -*f*) exit 22 ;; esac; done; exit 0 ;;', 1))
+        assert "Downloading v9.9.9" in out
+
+    def test_an_address_without_a_tag_is_refused(self, tmp_path):
+        rc, out = self._run(tmp_path, self._ENDS_AT.format(
+            "https://github.com/steerholm/steerholm/releases"))
+        assert rc != 0
+        assert "Could not determine the latest release." in out
+        assert "Downloading" not in out
+
+    def test_an_unreachable_site_says_so(self, tmp_path):
         rc, out = self._run(tmp_path, 'echo "curl: (6) Could not resolve host" >&2\nexit 6\n')
         assert rc != 0
-        assert "Could not reach the release server" in out
+        assert "Could not reach https://steerholm.ai to find the latest release" in out
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows installer, run as an administrator")
-def test_windows_installer_reports_what_the_release_server_answered(tmp_path):
-    # Its single catch printed only "(403) Forbidden"; the server's explanation
-    # is in the error's details.
+@pytest.mark.parametrize("tag_page", [200, 429])
+def test_windows_installer_reads_the_tag_from_where_latest_leads(tmp_path, tag_page):
+    # A local site stands in for steerholm.ai: /latest redirects to a release
+    # page, and every download is missing, so the run stops after the lookup.
     import http.server
     import os
     import shutil
@@ -1955,35 +1968,43 @@ def test_windows_installer_reports_what_the_release_server_answered(tmp_path):
     if pwsh is None:
         pytest.skip("needs PowerShell (pwsh)")
 
-    class Refuse(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(403, "rate limit exceeded")
-            self.send_header("Content-Type", "application/json")
+    class Site(http.server.BaseHTTPRequestHandler):
+        def _answer(self):
+            if self.path == "/latest":
+                self.send_response(302)
+                self.send_header("Location", "/steerholm/steerholm/releases/tag/v9.9.9")
+            elif self.path.endswith("/releases/tag/v9.9.9"):
+                self.send_response(tag_page)    # how it answers doesn't matter
+            else:
+                self.send_response(404)
+            self.send_header("Content-Length", "0")
             self.end_headers()
-            self.wfile.write(_REFUSAL_BODY.encode())
+
+        do_HEAD = do_GET = _answer
 
         def log_message(self, *a):
             pass
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), Refuse)
+    server = http.server.HTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        site = f"http://127.0.0.1:{server.server_address[1]}"
         script = Path(__file__).resolve().parents[2] / "scripts" / "install.ps1"
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("_PYI_") and k not in ("STEERHOLM_VERSION", "STEERHOLM_LOCAL_ARCHIVE")}
         env.update(LOCALAPPDATA=str(tmp_path / "local"), APPDATA=str(tmp_path / "roaming"))
-        # The real cmdlet, pointed at the local server.
-        command = ("function Invoke-RestMethod { param($Uri) "
-                   f"Microsoft.PowerShell.Utility\\Invoke-RestMethod -Uri '{url}' }}; "
-                   f"& '{script}'; exit $LASTEXITCODE")
-        result = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-Command", command],
+        # The script as it is, with its site pointed at the local one.
+        text = script.read_text(encoding="utf-8").replace(
+            '$Site = "https://steerholm.ai"', f'$Site = "{site}"', 1)
+        local = tmp_path / "install.ps1"
+        local.write_text(text, encoding="utf-8")
+        result = subprocess.run([pwsh, "-NoProfile", "-NonInteractive", "-File", str(local)],
                                 env=env, capture_output=True, text=True, timeout=120)
     finally:
         server.shutdown()
     assert result.returncode == 1
-    assert ("The release server answered 403: API rate limit exceeded for 1.2.3.4. "
-            "Try again later.") in result.stdout
+    assert "Downloading v9.9.9" in result.stdout
+    assert "Could not download steerholm-windows-x64.zip for v9.9.9" in result.stdout
 
 
 def test_add_server_with_the_daemon_stopped_changes_nothing(cli, daemon_down):

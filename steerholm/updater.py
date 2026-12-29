@@ -1,12 +1,12 @@
 import hashlib
 import http.client
-import json
 import platform
 import re
 import shutil
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,9 +16,12 @@ from . import __version__
 from .childenv import child_env
 
 
-REPO = "steerholm/steerholm"
-GITHUB_API = f"https://api.github.com/repos/{REPO}"
-GITHUB_RELEASES = f"https://github.com/{REPO}/releases/download"
+# Every lookup goes through steerholm.ai, which redirects to GitHub's release
+# pages and downloads (web addresses, not GitHub's rate-limited API). Where the
+# files are kept is the redirects' business.
+SITE = "https://steerholm.ai"
+LATEST_URL = f"{SITE}/latest"
+DOWNLOADS = f"{SITE}/download"
 
 
 class UpdateError(RuntimeError):
@@ -26,21 +29,13 @@ class UpdateError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class ReleaseAsset:
-    name: str
-    download_url: str
-
-
-@dataclass(frozen=True)
 class ReleaseInfo:
     tag: str
-    asset: ReleaseAsset
     update_available: bool
 
 
 def normalize_tag(version: str) -> str:
-    version = version.strip()
-    return version if version.startswith("v") else f"v{version}"
+    return "v" + re.sub(r"^[vV]", "", version.strip())
 
 
 # `0.2.0`, and pre-releases of it in either spelling: `0.2.0-rc.1`, `0.2.0rc1`.
@@ -68,23 +63,6 @@ def is_newer(candidate: str, current: str) -> bool:
     return _version_key(candidate) > _version_key(current)
 
 
-def platform_asset_name(system: Optional[str] = None, machine: Optional[str] = None) -> str:
-    system = system or platform.system()
-    machine = (machine or platform.machine()).lower()
-
-    if system == "Linux" and machine in {"x86_64", "amd64"}:
-        return "steerholm-linux-x64.tar.gz"
-    # Only an arm64 macOS build is published. x86_64/amd64 here means an x86_64
-    # Python on Apple Silicon (e.g. under Rosetta), whose hardware runs the arm64
-    # binary natively; genuine Intel Macs are not supported.
-    if system == "Darwin" and machine in {"arm64", "aarch64", "x86_64", "amd64"}:
-        return "steerholm-darwin-arm64.tar.gz"
-    if system == "Windows" and machine in {"amd64", "x86_64"}:
-        return "steerholm-windows-x64.zip"
-
-    raise UpdateError(f"Unsupported platform: {system}-{machine}")
-
-
 def installer_asset_name(system: Optional[str] = None) -> str:
     system = system or platform.system()
     if system in {"Linux", "Darwin"}:
@@ -92,6 +70,10 @@ def installer_asset_name(system: Optional[str] = None) -> str:
     if system == "Windows":
         return "install.ps1"
     raise UpdateError(f"Unsupported platform: {system}")
+
+
+def download_url(tag: str, name: str) -> str:
+    return f"{DOWNLOADS}/{normalize_tag(tag)}/{name}"
 
 
 # Failures of the network, not of this machine: a local write error while saving
@@ -111,17 +93,77 @@ def _unreachable(url: str, e: Exception) -> UpdateError:
     return UpdateError(f"Could not reach the release server ({url}): {reason}")
 
 
-def _github_json(url: str) -> dict:
-    request = urllib.request.Request(url, headers={"User-Agent": "steerholm"})
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Leave a redirect unfollowed: urllib then raises it as an HTTPError, whose
+    Location says where it leads."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECTS = urllib.request.build_opener(_NoRedirect)
+_MAX_REDIRECTS = 5
+
+
+def _follow(url: str, timeout: float, done=lambda url: False) -> str:
+    """HEAD `url`, then each address it redirects to, one at a time, until an
+    address is `done` (not asked for) or answers without redirecting; returns
+    that address.
+
+    One request per hop, never a page's body: HEAD, which urllib's own
+    redirect-following would turn into a GET. A refusal raises the HTTPError
+    (its `filename` is the address that refused); a failure to connect raises
+    UpdateError naming the address.
+    """
+    for _ in range(_MAX_REDIRECTS + 1):
+        if done(url):
+            return url
+        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "steerholm"})
+        try:
+            with _NO_REDIRECTS.open(request, timeout=timeout):
+                return url
+        except urllib.error.HTTPError as e:
+            location = e.headers.get("Location") if 300 <= e.code < 400 else None
+            if not location:
+                raise
+            e.close()
+            url = urllib.parse.urljoin(url, location)
+        except _UNREACHABLE as e:
+            raise _unreachable(url, e) from e
+    raise UpdateError(f"Too many redirects from {url}.")
+
+
+# The latest-release page's address names its tag: .../releases/tag/v0.2.0.
+_TAG_IN_PATH = re.compile(r"/releases/tag/([^/]+)/?$")
+
+
+def _tag_in(url: str) -> Optional[str]:
+    match = _TAG_IN_PATH.search(urllib.parse.urlsplit(url).path)
+    return match.group(1) if match else None
+
+
+def fetch_latest_tag(timeout: float = 30.0) -> str:
+    """The latest release's tag (pre-releases are never the latest): the
+    address steerholm.ai/latest leads to names it, so the page is not asked for."""
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = response.read()
-    except _UNREACHABLE as e:
-        raise _unreachable(url, e) from e
+        final = _follow(LATEST_URL, timeout, done=_tag_in)
+    except urllib.error.HTTPError as e:
+        raise _unreachable(e.filename or LATEST_URL, e) from e
+    tag = _tag_in(final)
+    if not tag or not _VERSION.fullmatch(tag):
+        raise UpdateError(f"Could not tell the latest release from {LATEST_URL} (it led to {final}).")
+    return tag
+
+
+def _require_release(tag: str) -> None:
+    """A named release exists: every release publishes checksums.txt."""
+    url = download_url(tag, "checksums.txt")
     try:
-        return json.loads(body.decode("utf-8"))
-    except ValueError as e:
-        raise UpdateError(f"The release server's answer for {url} could not be read.") from e
+        _follow(url, timeout=30)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise UpdateError(f"There is no release {tag}.") from e
+        raise _unreachable(e.filename or url, e) from e
 
 
 def _download(url: str, destination: Path) -> None:
@@ -132,65 +174,6 @@ def _download(url: str, destination: Path) -> None:
                 shutil.copyfileobj(response, output)
         except _UNREACHABLE as e:
             raise _unreachable(url, e) from e
-
-
-def _asset_from_release(release: dict, asset_name: str) -> ReleaseAsset:
-    for asset in release.get("assets", []):
-        if asset.get("name") == asset_name and asset.get("browser_download_url"):
-            return ReleaseAsset(name=asset_name, download_url=asset["browser_download_url"])
-    tag = release.get("tag_name", "unknown")
-    raise UpdateError(f"Release {tag} does not include asset {asset_name}.")
-
-
-def _fetch_release(tag: Optional[str]) -> dict:
-    url = f"{GITHUB_API}/releases/tags/{normalize_tag(tag)}" if tag else f"{GITHUB_API}/releases/latest"
-    release = _github_json(url)
-    if not release.get("tag_name"):
-        raise UpdateError("GitHub release response did not include a tag name.")
-    return release
-
-
-def fetch_latest_tag(timeout: float = 3.0) -> str:
-    """Lightweight fetch of the latest release tag, for the update-available hint.
-    Short timeout, no asset validation. Raises on network error."""
-    request = urllib.request.Request(
-        f"{GITHUB_API}/releases/latest", headers={"User-Agent": "steerholm"}
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        data = json.loads(response.read().decode("utf-8"))
-    tag = data.get("tag_name")
-    if not tag:
-        raise UpdateError("Latest release has no tag_name.")
-    return tag
-
-
-def fetch_release_info(
-    current_version: str = __version__,
-    tag: Optional[str] = None,
-    system: Optional[str] = None,
-    machine: Optional[str] = None,
-    release: Optional[dict] = None,
-) -> ReleaseInfo:
-    release = release if release is not None else _fetch_release(tag)
-    asset = _asset_from_release(release, platform_asset_name(system, machine))
-    return ReleaseInfo(
-        tag=release["tag_name"],
-        asset=asset,
-        update_available=is_newer(release["tag_name"], current_version),
-    )
-
-
-def fetch_installer_asset(
-    tag: str,
-    system: Optional[str] = None,
-    release: Optional[dict] = None,
-) -> ReleaseAsset:
-    release = release if release is not None else _fetch_release(tag)
-    return _asset_from_release(release, installer_asset_name(system))
-
-
-def checksum_asset_url(tag: str) -> str:
-    return f"{GITHUB_RELEASES}/{normalize_tag(tag)}/checksums.txt"
 
 
 def sha256_file(path: Path) -> str:
@@ -229,20 +212,15 @@ def download_text(url: str) -> str:
         raise _unreachable(url, e) from e
 
 
-def download_installer(
-    tag: str,
-    destination: Path,
-    system: Optional[str] = None,
-    release: Optional[dict] = None,
-) -> Path:
-    asset = fetch_installer_asset(tag, system=system, release=release)
-    installer_path = destination / asset.name
-    _download(asset.download_url, installer_path)
+def download_installer(tag: str, destination: Path, system: Optional[str] = None) -> Path:
+    name = installer_asset_name(system)
+    installer_path = destination / name
+    _download(download_url(tag, name), installer_path)
 
     # Every release publishes checksums.txt, so a missing one means its download
     # failed or was blocked — exactly when the installer must not run unverified.
     try:
-        checksums = download_text(checksum_asset_url(tag))
+        checksums = download_text(download_url(tag, "checksums.txt"))
     except UpdateError as e:
         raise UpdateError(
             f"Could not download checksums.txt for {tag}, so the installer cannot be "
@@ -277,13 +255,9 @@ def run_installer(installer_path: Path, system: Optional[str] = None, version: O
         raise UpdateError(f"Installer exited with status {e.returncode}.") from e
 
 
-def run_update_installer(
-    tag: str,
-    system: Optional[str] = None,
-    release: Optional[dict] = None,
-) -> None:
+def run_update_installer(tag: str, system: Optional[str] = None) -> None:
     with tempfile.TemporaryDirectory(prefix="steerholm-update-") as tmp:
-        installer = download_installer(tag, Path(tmp), system=system, release=release)
+        installer = download_installer(tag, Path(tmp), system=system)
         run_installer(installer, system, version=tag)
 
 
@@ -293,13 +267,19 @@ def update_binary(
     force: bool = False,
     current_version: str = __version__,
 ) -> ReleaseInfo:
-    release = _fetch_release(tag)
-    info = fetch_release_info(current_version=current_version, release=release)
+    if tag:
+        if not _VERSION.fullmatch(tag.strip()):
+            raise UpdateError(f"Not a release tag: {tag}")
+        tag = normalize_tag(tag)
+        _require_release(tag)
+    else:
+        tag = fetch_latest_tag()
+    info = ReleaseInfo(tag=tag, update_available=is_newer(tag, current_version))
 
     if not info.update_available and not force and normalize_tag(current_version) == normalize_tag(info.tag):
         return info
 
     if not check_only:
-        run_update_installer(info.tag, release=release)
+        run_update_installer(info.tag)
 
     return info

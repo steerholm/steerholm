@@ -5,7 +5,8 @@
 # and an agent key from 0.1.2 still works (older ones were in their keyring).
 #
 # The release they upgrade to is served by a stand-in for GitHub
-# (github_standin.py): every released updater is pinned to github.com.
+# (github_standin.py): every released updater is pinned to github.com, and the
+# scripts go through steerholm.ai.
 #
 # Env: VERSION (0.1.0 | 0.1.1 | 0.1.2), ROUTE (update: their `holm update`;
 #      script: the documented `curl … | sudo bash`), ARCHIVE (this build),
@@ -165,11 +166,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=Stand-in CA" \
 openssl req -newkey rsa:2048 -nodes -subj "/CN=github.com" \
   -keyout "$STANDIN/site.key" -out "$STANDIN/site.csr" 2>/dev/null
 # serverAuth: Apple's trust evaluation requires it of a TLS server's certificate.
-printf 'subjectAltName=DNS:github.com,DNS:api.github.com\nextendedKeyUsage=serverAuth\n' > "$STANDIN/san.ext"
+printf 'subjectAltName=DNS:github.com,DNS:api.github.com,DNS:steerholm.ai,DNS:release-assets.githubusercontent.com\nextendedKeyUsage=serverAuth\n' > "$STANDIN/san.ext"
 openssl x509 -req -in "$STANDIN/site.csr" -CA "$STANDIN/ca.crt" -CAkey "$STANDIN/ca.key" \
   -CAcreateserial -days 1 -extfile "$STANDIN/san.ext" -out "$STANDIN/site.crt" 2>/dev/null
 trust_ca "$STANDIN/ca.crt"
-echo "127.0.0.1 github.com api.github.com" | sudo tee -a /etc/hosts >/dev/null
+echo "127.0.0.1 github.com api.github.com steerholm.ai release-assets.githubusercontent.com" | sudo tee -a /etc/hosts >/dev/null
 if [ "$OSNAME" = macOS ]; then sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; fi
 sudo "$PY" tests/ci/github_standin.py --dir "$STANDIN/release" --tag "$TAG" \
   --cert "$STANDIN/site.crt" --key "$STANDIN/site.key" &
@@ -182,7 +183,7 @@ if [ "$ROUTE" = update ]; then
   case "$VERSION" in 0.1.0|0.1.1) want=143 ;; *) want=0 ;; esac
   check "the update ends as it should (rc $rc)" test "$rc" = "$want"
 else
-  out="$(curl -fsSL "https://github.com/$REPO/releases/latest/download/install.sh" | sudo bash 2>&1)"; rc=$?
+  out="$(curl -fsSL "https://steerholm.ai/install.sh" | sudo bash 2>&1)"; rc=$?
   check "the install succeeds" test "$rc" = 0
 fi
 echo "$out"
@@ -211,6 +212,8 @@ port_is_the_accounts() {
 check "the port is the system daemon's" port_is_the_accounts
 check "their per-user binary is gone" test ! -e "$OLD"
 check "holm is the system one" test -x "$NEW"
+# The new build's own lookup, through steerholm.ai's redirects to the stand-in.
+check "the new holm finds the latest release" contains "$("$NEW" update --check 2>&1)" "-> $TAG"
 check "their old folder is kept" test -d "$HOME/.steerholm.imported"
 # The Owner line itself: $USER is also in the server's command path.
 check "their server is theirs" \

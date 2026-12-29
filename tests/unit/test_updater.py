@@ -6,16 +6,12 @@ from unittest.mock import patch
 import pytest
 
 from steerholm.updater import (
-    ReleaseAsset,
     ReleaseInfo,
     UpdateError,
-    fetch_installer_asset,
-    fetch_release_info,
     installer_asset_name,
     is_newer,
     normalize_tag,
     parse_checksums,
-    platform_asset_name,
     run_installer,
     run_update_installer,
     update_binary,
@@ -26,6 +22,7 @@ from steerholm.updater import (
 def test_normalize_tag():
     assert normalize_tag("0.1.1") == "v0.1.1"
     assert normalize_tag("v0.1.1") == "v0.1.1"
+    assert normalize_tag("V0.1.1") == "v0.1.1"
 
 
 def test_is_newer():
@@ -35,69 +32,11 @@ def test_is_newer():
 
 
 @pytest.mark.parametrize(
-    ("system", "machine", "asset_name"),
-    [
-        ("Linux", "x86_64", "steerholm-linux-x64.tar.gz"),
-        ("Darwin", "arm64", "steerholm-darwin-arm64.tar.gz"),
-        ("Darwin", "x86_64", "steerholm-darwin-arm64.tar.gz"),
-        ("Windows", "AMD64", "steerholm-windows-x64.zip"),
-    ],
-)
-def test_platform_asset_name(system, machine, asset_name):
-    assert platform_asset_name(system, machine) == asset_name
-
-
-def test_platform_asset_name_unsupported():
-    with pytest.raises(UpdateError, match="Unsupported platform"):
-        platform_asset_name("Linux", "arm64")
-
-
-@pytest.mark.parametrize(
     ("system", "asset_name"),
     [("Linux", "install.sh"), ("Darwin", "install.sh"), ("Windows", "install.ps1")],
 )
 def test_installer_asset_name(system, asset_name):
     assert installer_asset_name(system) == asset_name
-
-
-def test_fetch_release_info_selects_platform_asset():
-    release = {
-        "tag_name": "v0.1.2",
-        "assets": [
-            {"name": "steerholm-linux-x64.tar.gz", "browser_download_url": "https://example.com/linux"},
-            {"name": "steerholm-windows-x64.zip", "browser_download_url": "https://example.com/windows"},
-        ],
-    }
-
-    with patch("steerholm.updater._github_json", return_value=release):
-        info = fetch_release_info(current_version="0.1.1", system="Linux", machine="x86_64")
-
-    assert info.tag == "v0.1.2"
-    assert info.update_available is True
-    assert info.asset == ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/linux")
-
-
-def test_fetch_release_info_missing_asset():
-    release = {"tag_name": "v0.1.2", "assets": []}
-
-    with patch("steerholm.updater._github_json", return_value=release):
-        with pytest.raises(UpdateError, match="does not include asset"):
-            fetch_release_info(current_version="0.1.1", system="Linux", machine="x86_64")
-
-
-def test_fetch_installer_asset_selects_platform_installer():
-    release = {
-        "tag_name": "v0.1.2",
-        "assets": [
-            {"name": "install.sh", "browser_download_url": "https://example.com/install.sh"},
-            {"name": "install.ps1", "browser_download_url": "https://example.com/install.ps1"},
-        ],
-    }
-
-    with patch("steerholm.updater._github_json", return_value=release):
-        asset = fetch_installer_asset("v0.1.2", system="Linux")
-
-    assert asset == ReleaseAsset("install.sh", "https://example.com/install.sh")
 
 
 def test_parse_checksums_supports_common_formats():
@@ -126,50 +65,7 @@ def test_verify_checksum_failure(tmp_path):
         verify_checksum(installer, checksums)
 
 
-def test_update_binary_check_only_does_not_run_installer():
-    info = ReleaseInfo(
-        tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
-        update_available=True,
-    )
-    release = {"tag_name": "v0.1.2", "assets": []}
-    with patch("steerholm.updater._fetch_release", return_value=release), \
-         patch("steerholm.updater.fetch_release_info", return_value=info), \
-         patch("steerholm.updater.run_update_installer") as installer:
-        result = update_binary(check_only=True)
-
-    assert result is info
-    installer.assert_not_called()
-
-
-def test_update_binary_runs_installer_when_update_available():
-    info = ReleaseInfo(
-        tag="v0.1.2",
-        asset=ReleaseAsset("steerholm-linux-x64.tar.gz", "https://example.com/release.tar.gz"),
-        update_available=True,
-    )
-    release = {
-        "tag_name": "v0.1.2",
-        "assets": [
-            {"name": "install.sh", "browser_download_url": "https://example.com/install.sh"},
-        ],
-    }
-    with patch("steerholm.updater._fetch_release", return_value=release), \
-         patch("steerholm.updater.fetch_release_info", return_value=info), \
-         patch("steerholm.updater.run_update_installer") as installer:
-        result = update_binary()
-
-    assert result is info
-    installer.assert_called_once_with("v0.1.2", release=release)
-
-
 def test_run_update_installer_downloads_verifies_and_runs():
-    release = {
-        "tag_name": "v0.1.2",
-        "assets": [
-            {"name": "install.sh", "browser_download_url": "https://example.com/install.sh"},
-        ],
-    }
     installer_bytes = b"echo hi\n"
     expected_sha = hashlib.sha256(installer_bytes).hexdigest()
     checksums_text = f"{expected_sha}  install.sh\n"
@@ -182,7 +78,7 @@ def test_run_update_installer_downloads_verifies_and_runs():
     with patch("steerholm.updater._download", side_effect=fake_download), \
          patch("steerholm.updater.download_text", return_value=checksums_text), \
          patch("steerholm.updater.run_installer") as installer:
-        run_update_installer("v0.1.2", system="Linux", release=release)
+        run_update_installer("v0.1.2", system="Linux")
 
     installer.assert_called_once()
     args, kwargs = installer.call_args
@@ -227,12 +123,6 @@ def test_run_installer_gives_the_installer_the_users_environment(monkeypatch):
 
 
 def test_run_update_installer_aborts_on_bad_checksum():
-    release = {
-        "tag_name": "v0.1.2",
-        "assets": [
-            {"name": "install.sh", "browser_download_url": "https://example.com/install.sh"},
-        ],
-    }
 
     def fake_download(url, dest):
         dest.write_text("echo hi\n")
@@ -241,7 +131,7 @@ def test_run_update_installer_aborts_on_bad_checksum():
          patch("steerholm.updater.download_text", return_value="deadbeef  install.sh\n"), \
          patch("steerholm.updater.run_installer") as installer:
         with pytest.raises(UpdateError, match="Checksum verification failed"):
-            run_update_installer("v0.1.2", system="Linux", release=release)
+            run_update_installer("v0.1.2", system="Linux")
 
     installer.assert_not_called()
 
@@ -295,11 +185,6 @@ def test_installer_asset_name_unsupported():
         _u.installer_asset_name(system="Plan9")
 
 
-def test_github_json_parses_response(monkeypatch):
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _cm(b'{"tag_name":"v1.2.3"}'))
-    assert _u._github_json("http://x")["tag_name"] == "v1.2.3"
-
-
 def test_download_writes_destination(tmp_path, monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _cm(b""))
     monkeypatch.setattr("shutil.copyfileobj", lambda *a, **k: None)
@@ -313,18 +198,6 @@ def test_download_text_decodes(monkeypatch):
     assert _u.download_text("http://x") == "hello"
 
 
-def test_fetch_release_missing_tag(monkeypatch):
-    monkeypatch.setattr(_u, "_github_json", lambda url: {})
-    with _pytest.raises(_u.UpdateError, match="did not include a tag"):
-        _u._fetch_release(None)
-
-
-def test_fetch_latest_tag_missing(monkeypatch):
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _cm(b"{}"))
-    with _pytest.raises(_u.UpdateError, match="no tag_name"):
-        _u.fetch_latest_tag()
-
-
 def test_verify_checksum_missing_entry(tmp_path):
     f = tmp_path / "asset.zip"
     f.write_bytes(b"data")
@@ -335,8 +208,6 @@ def test_verify_checksum_missing_entry(tmp_path):
 def test_download_installer_refuses_without_checksums(tmp_path, monkeypatch):
     # Every release publishes checksums.txt; missing means its download failed or
     # was blocked, which is exactly when the installer must not run unverified.
-    monkeypatch.setattr(_u, "fetch_installer_asset",
-                        lambda tag, system=None, release=None: _u.ReleaseAsset("install.sh", "http://x"))
     monkeypatch.setattr(_u, "_download", lambda url, dest: dest.write_text("#!/bin/sh"))
     monkeypatch.setattr(_u, "download_text", _MM(side_effect=_u.UpdateError("404")))
     with _pytest.raises(_u.UpdateError, match="cannot be verified. Nothing was installed"):
@@ -364,18 +235,11 @@ def test_update_says_plainly_when_the_release_server_fails(monkeypatch, error, e
     # Unhandled, these ended `holm update` in a traceback.
     from typer.testing import CliRunner
     from steerholm.main import app
-    monkeypatch.setattr("urllib.request.urlopen", _refuse(error))
+    monkeypatch.setattr(_u._NO_REDIRECTS, "open", _refuse(error))
     result = CliRunner().invoke(app, ["update", "--check"])
     assert result.exit_code == 1
     assert expected in " ".join(result.output.split())
     assert not isinstance(result.exception, Exception) or isinstance(result.exception, SystemExit)
-
-
-def test_an_unreadable_answer_is_reported_not_raised(monkeypatch):
-    # A captive portal or proxy answering with HTML.
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _cm(b"<html>sign in</html>"))
-    with _pytest.raises(_u.UpdateError, match="could not be read"):
-        _u._fetch_release(None)
 
 
 def test_a_local_write_failure_is_not_blamed_on_the_server(tmp_path, monkeypatch):
@@ -397,10 +261,8 @@ def test_update_refuses_when_checksums_cannot_be_downloaded(system_install, monk
     # End to end through the command: nothing is run, and it says why.
     from typer.testing import CliRunner
     from steerholm.main import app
-    info = _u.ReleaseInfo(tag="v0.1.3", asset=_u.ReleaseAsset("a", "b"), update_available=True)
+    info = _u.ReleaseInfo(tag="v0.1.3", update_available=True)
     monkeypatch.setattr("steerholm.main.update_binary", lambda **k: info)
-    monkeypatch.setattr(_u, "fetch_installer_asset",
-                        lambda tag, system=None, release=None: _u.ReleaseAsset("install.sh", "http://x"))
     monkeypatch.setattr(_u, "_download", lambda url, dest: dest.write_text("#!/bin/sh"))
     monkeypatch.setattr("urllib.request.urlopen",
                         _refuse(_urlerr.HTTPError("u", 403, "rate limit exceeded", {}, None)))
@@ -432,17 +294,139 @@ def test_run_installer_unsupported(tmp_path):
         _u.run_installer(tmp_path / "x", system="Plan9")
 
 
-def test_update_binary_up_to_date_returns_without_installing(monkeypatch):
-    monkeypatch.setattr(_u, "_fetch_release", lambda tag: {"tag_name": f"v{_VER}"})
-    info = _u.ReleaseInfo(tag=f"v{_VER}", asset=_u.ReleaseAsset("a", "b"), update_available=False)
-    monkeypatch.setattr(_u, "fetch_release_info", lambda **k: info)
+
+
+# ─── the lookups, against a local site standing in for steerholm.ai ─────
+
+
+@_pytest.fixture
+def site(monkeypatch):
+    """A local stand-in for steerholm.ai and GitHub: /latest redirects twice, as
+    steerholm.ai -> GitHub's releases/latest -> its tag page does. Records the
+    method and path of every request."""
+    import http.server
+    import threading
+
+    seen = []
+    pages = {"/latest": (302, "/gh/releases/latest"),
+             "/gh/releases/latest": (302, "/gh/releases/tag/v0.9.0"),
+             "/gh/releases/tag/v0.9.0": (200, None),
+             "/download/v0.9.0/checksums.txt": (200, None)}
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def _answer(self):
+            seen.append((self.command, self.path))
+            status, location = pages.get(self.path, (404, None))
+            self.send_response(status)
+            if location:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_HEAD = _answer
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    monkeypatch.setattr(_u, "LATEST_URL", f"{base}/latest")
+    monkeypatch.setattr(_u, "DOWNLOADS", f"{base}/download")
+    yield pages, seen
+    server.shutdown()
+
+
+def test_the_latest_tag_is_read_from_where_latest_leads(site):
+    _, seen = site
+    assert _u.fetch_latest_tag() == "v0.9.0"
+    # HEAD, one hop at a time, and the tag page itself is never asked for.
+    assert seen == [("HEAD", "/latest"), ("HEAD", "/gh/releases/latest")]
+
+
+def test_the_tag_page_answering_badly_does_not_matter(site):
+    pages, _ = site
+    pages["/gh/releases/tag/v0.9.0"] = (429, None)
+    assert _u.fetch_latest_tag() == "v0.9.0"
+
+
+def test_an_address_without_a_tag_is_refused(site):
+    pages, _ = site
+    pages["/gh/releases/latest"] = (302, "/gh/releases")
+    pages["/gh/releases"] = (200, None)
+    with _pytest.raises(_u.UpdateError, match="Could not tell the latest release"):
+        _u.fetch_latest_tag()
+
+
+def test_a_latest_tag_that_is_not_a_release_tag_is_refused(site):
+    pages, _ = site
+    pages["/gh/releases/latest"] = (302, "/gh/releases/tag/v1%2F..%2Fx")
+    with _pytest.raises(_u.UpdateError, match="Could not tell the latest release"):
+        _u.fetch_latest_tag()
+
+
+def test_a_refusal_of_the_lookup_names_the_address_that_refused(site):
+    pages, _ = site
+    pages["/gh/releases/latest"] = (503, None)
+    with _pytest.raises(_u.UpdateError, match=r"answered 503 .* for http://127\.0\.0\.1:\d+/gh/releases/latest\."):
+        _u.fetch_latest_tag()
+
+
+def test_a_redirect_loop_ends(site):
+    pages, _ = site
+    pages["/gh/releases/latest"] = (302, "/latest")
+    with _pytest.raises(_u.UpdateError, match="Too many redirects"):
+        _u.fetch_latest_tag()
+
+
+@_pytest.mark.parametrize("tag", ["v1/../x", "v0.9.0?x=1", "latest", ""])
+def test_only_a_release_tag_is_looked_up(site, tag):
+    _, seen = site
+    with _pytest.raises(_u.UpdateError, match="Not a release tag"):
+        _u.update_binary(tag=tag or " ", check_only=True)
+    assert seen == []
+
+
+def test_a_named_release_is_not_looked_up_as_the_latest(site):
+    _, seen = site
+    info = _u.update_binary(tag="0.9.0", check_only=True, current_version="0.1.0")
+    assert info == _u.ReleaseInfo(tag="v0.9.0", update_available=True)
+    assert seen == [("HEAD", "/download/v0.9.0/checksums.txt")]
+
+
+def test_a_release_that_does_not_exist_is_named(site):
+    with _pytest.raises(_u.UpdateError, match="There is no release v0.8.0."):
+        _u.update_binary(tag="v0.8.0", check_only=True)
+
+
+def test_check_only_never_runs_the_installer(site, monkeypatch):
     installer = _MM()
     monkeypatch.setattr(_u, "run_update_installer", installer)
-    result = _u.update_binary()
-    assert result.update_available is False
+    info = _u.update_binary(check_only=True, current_version="0.1.0")
+    assert info == _u.ReleaseInfo(tag="v0.9.0", update_available=True)
     installer.assert_not_called()
 
 
-def test_fetch_latest_tag_success(monkeypatch):
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: _cm(b'{"tag_name":"v0.1.5"}'))
-    assert _u.fetch_latest_tag() == "v0.1.5"
+def test_a_newer_release_is_installed(site, monkeypatch):
+    installer = _MM()
+    monkeypatch.setattr(_u, "run_update_installer", installer)
+    _u.update_binary(current_version="0.1.0")
+    installer.assert_called_once_with("v0.9.0")
+
+
+def test_up_to_date_installs_nothing(site, monkeypatch):
+    installer = _MM()
+    monkeypatch.setattr(_u, "run_update_installer", installer)
+    info = _u.update_binary(current_version="0.9.0")
+    assert info.update_available is False
+    installer.assert_not_called()
+
+
+def test_the_installer_and_its_checksums_come_from_the_release(tmp_path, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(_u, "_download", lambda url, dest: (fetched.append(url), dest.write_bytes(b"x")))
+    sha = hashlib.sha256(b"x").hexdigest()
+    monkeypatch.setattr(_u, "download_text", lambda url: (fetched.append(url), f"{sha}  install.sh")[1])
+    _u.download_installer("v0.9.0", tmp_path, system="Linux")
+    assert fetched == ["https://steerholm.ai/download/v0.9.0/install.sh",
+                       "https://steerholm.ai/download/v0.9.0/checksums.txt"]

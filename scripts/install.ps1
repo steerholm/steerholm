@@ -18,7 +18,8 @@ if ($PSVersionTable.PSEdition -eq 'Desktop' -and $env:PSModulePath -match '\\Pow
     ) -join ';'
 }
 
-$Repo = "steerholm/steerholm"
+# Every download goes through steerholm.ai, which redirects to the files.
+$Site = "https://steerholm.ai"
 $Platform = "windows-x64"
 # A folder of the administrators': the spawner's service runs from it as SYSTEM.
 $installDir = Join-Path $env:ProgramFiles "Steerholm"
@@ -93,26 +94,44 @@ try {
         Copy-Item $env:STEERHOLM_LOCAL_ARCHIVE "$tmpDir\release.zip"
     } else {
         if ($env:STEERHOLM_VERSION) {
-            Info "Fetching release $env:STEERHOLM_VERSION..."
-            $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/tags/$($env:STEERHOLM_VERSION)"
+            $tag = "v" + ($env:STEERHOLM_VERSION -replace '^v', '')
         } else {
-            Info "Fetching latest release..."
-            $release = Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest"
+            Info "Finding the latest release..."
+            # steerholm.ai/latest redirects to the latest release's page, whose
+            # address ends in its tag. HEAD: only the address is needed.
+            # How the page itself answers doesn't matter once its address names the tag.
+            $lookupError = $null
+            try {
+                $response = (Invoke-WebRequest -Uri "$Site/latest" -Method Head -UseBasicParsing).BaseResponse
+            } catch {
+                $lookupError = $_
+                $response = $_.Exception.Response
+            }
+            # Windows PowerShell and PowerShell 7 keep the final address in different places.
+            $final = if ($response.ResponseUri) { $response.ResponseUri.AbsoluteUri } elseif ($response) { $response.RequestMessage.RequestUri.AbsoluteUri }
+            if ($final -match '/releases/tag/([^/]+)/?$') {
+                $tag = $Matches[1]
+            } elseif ($lookupError) {
+                Fail "Could not reach $Site to find the latest release ($($lookupError.Exception.Message)). Check your connection and try again."
+            } else {
+                Fail "Could not determine the latest release."
+            }
         }
-        $tag = $release.tag_name
         $assetName = "steerholm-$Platform.zip"
-        $asset = $release.assets | Where-Object { $_.name -eq $assetName }
-        if (-not $asset) { Fail "No release found for $Platform" }
 
         Info "Downloading $tag..."
-        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "$tmpDir\release.zip"
+        try {
+            Invoke-WebRequest -Uri "$Site/download/$tag/$assetName" -OutFile "$tmpDir\release.zip" -UseBasicParsing
+        } catch {
+            Fail "Could not download $assetName for $tag ($($_.Exception.Message)). Check the version and your connection, and try again."
+        }
 
         # Every release publishes checksums.txt, so a missing one means its
         # download failed or was blocked — exactly when nothing should be
         # installed unverified. Nothing has been stopped or replaced yet.
         try {
             # For an octet-stream response, .Content is a byte[].
-            $raw = (Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$tag/checksums.txt" -UseBasicParsing).Content
+            $raw = (Invoke-WebRequest -Uri "$Site/download/$tag/checksums.txt" -UseBasicParsing).Content
             $checksums = if ($raw -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($raw) } else { $raw }
         } catch {
             Fail "Could not download checksums.txt for $tag, so the download cannot be verified. Nothing was installed; try again."
@@ -160,21 +179,7 @@ try {
         $exitCode = $signalled
     } else {
         $exitCode = 1
-        $status = $null
-        try { $status = [int]$failure.Exception.Response.StatusCode } catch {}
-        if ($status) {
-            # A server that refused: its own explanation is in the body
-            # (ErrorDetails), not in the exception's "(403) Forbidden".
-            # Only a JSON `message`: a proxy's HTML error page is not a reason.
-            $reason = $null
-            if ($failure.ErrorDetails -and $failure.ErrorDetails.Message) {
-                try { $reason = ($failure.ErrorDetails.Message | ConvertFrom-Json).message } catch {}
-            }
-            if ($reason) { $reason = ($reason -split ' \(', 2)[0].TrimEnd('.') }   # up to any parenthetical aside
-            Write-Host "[x] The release server answered $status$(if ($reason) { ": $reason" }). Try again later." -ForegroundColor Red
-        } else {
-            Write-Host "[x] $($failure.Exception.Message) (install.ps1 line $($failure.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
-        }
+        Write-Host "[x] $($failure.Exception.Message) (install.ps1 line $($failure.InvocationInfo.ScriptLineNumber))" -ForegroundColor Red
     }
 }
 

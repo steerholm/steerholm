@@ -27,7 +27,8 @@ case ":${LD_LIBRARY_PATH:-}:" in
         ;;
 esac
 
-REPO="steerholm/steerholm"
+# Every download goes through steerholm.ai, which redirects to the files.
+SITE="https://steerholm.ai"
 # Where the per-user install of 0.1.x put it: see end_old_updater.
 INSTALL_DIR="${HOME}/.local/bin"
 # A folder of root's own: the root spawner runs it, and /usr/local/bin can be
@@ -118,32 +119,28 @@ if [ -n "${STEERHOLM_LOCAL_ARCHIVE:-}" ]; then
     cp "$STEERHOLM_LOCAL_ARCHIVE" "${TMP_DIR}/release.tar.gz"
 else
     if [ -n "${STEERHOLM_VERSION:-}" ]; then
-        LATEST="${STEERHOLM_VERSION}"
+        LATEST="v${STEERHOLM_VERSION#v}"
     else
-        # Not `curl -f`: on a refusal the reason is in the body, which -f
-        # discards — the user saw only "curl: (22) ... error: 403".
-        API_STATUS=$(curl -sSL -o "${TMP_DIR}/release.json" -w '%{http_code}' \
-            "https://api.github.com/repos/${REPO}/releases/latest") \
-            || error "Could not reach the release server to find the latest release. Check your connection and try again."
-        if [ "$API_STATUS" != "200" ]; then
-            # The server's own explanation, up to any parenthetical aside.
-            REASON=$(sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${TMP_DIR}/release.json" | head -n 1)
-            REASON="${REASON%% (*}"
-            REASON="${REASON%.}"
-            error "The release server answered ${API_STATUS}${REASON:+: ${REASON}}. Try again later."
-        fi
-        LATEST=$(grep '"tag_name"' "${TMP_DIR}/release.json" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+        # steerholm.ai/latest redirects to the latest release's page, whose
+        # address ends in its tag. HEAD: only the address is needed. No -f: how
+        # the page itself answers doesn't matter once its address names the tag.
+        FINAL_URL=$(curl -sSIL -o /dev/null -w '%{url_effective}' "${SITE}/latest") \
+            || error "Could not reach ${SITE} to find the latest release. Check your connection and try again."
+        case "$FINAL_URL" in
+            */releases/tag/*) LATEST="${FINAL_URL##*/releases/tag/}"; LATEST="${LATEST%/}" ;;
+            *) LATEST="" ;;
+        esac
     fi
     if [ -z "$LATEST" ]; then
-        error "Could not determine latest release."
+        error "Could not determine the latest release."
     fi
 
     info "Downloading ${LATEST}..."
 
-    DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${LATEST}/${ASSET}"
-    CHECKSUM_URL="https://github.com/${REPO}/releases/download/${LATEST}/checksums.txt"
+    DOWNLOAD_URL="${SITE}/download/${LATEST}/${ASSET}"
+    CHECKSUM_URL="${SITE}/download/${LATEST}/checksums.txt"
 
-    curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/release.tar.gz" || error "Download failed. Check https://github.com/${REPO}/releases"
+    curl -fsSL "$DOWNLOAD_URL" -o "${TMP_DIR}/release.tar.gz" || error "Could not download ${ASSET} for ${LATEST}. Check the version and your connection, and try again."
 
     # ── 2b. Verify checksum ────────────────────────────────────────
     # Every release publishes checksums.txt, so a missing one means its download
