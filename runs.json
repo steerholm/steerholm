@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 107,
+    "run_id": "52549167262",
+    "date": "2026-12-29T16:32:28Z",
+    "ref": "feat/steerholm-ai-lookups",
+    "commit": "26bc907288e487adf5cc82b06a56312702fd2d2d",
+    "trigger": "workflow_dispatch",
+    "passed": 3215,
+    "failed": 0,
+    "skipped": 276
+  },
+  {
     "run_number": 106,
     "run_id": "52391290532",
     "date": "2026-12-28T22:28:48Z",
