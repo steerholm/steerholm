@@ -1,0 +1,1 @@
+{"id":"3e9fabfc5850d867269cf61593c8db5d.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_cli_commands.TestUnixInstallerFindsTheLatestRelease#test_the_tag_is_read_from_where_latest_leads","name":"test_the_tag_is_read_from_where_latest_leads","status":"passed","testResultsByEnv":{"default":"6e40f827eed946db73d6a70325f09f8e"}}

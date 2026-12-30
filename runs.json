@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 108,
+    "run_id": "52627099722",
+    "date": "2026-12-30T00:25:54Z",
+    "ref": "feat/releases-subdomain",
+    "commit": "27083c4b4c583767d7758c98459d4c8e239979d4",
+    "trigger": "workflow_dispatch",
+    "passed": 3218,
+    "failed": 0,
+    "skipped": 276
+  },
+  {
     "run_number": 107,
     "run_id": "52549167262",
     "date": "2026-12-29T16:32:28Z",

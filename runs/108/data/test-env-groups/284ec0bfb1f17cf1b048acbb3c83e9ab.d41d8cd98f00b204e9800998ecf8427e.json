@@ -1,0 +1,1 @@
+{"id":"284ec0bfb1f17cf1b048acbb3c83e9ab.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_cli_commands.TestUnixInstallerFindsTheLatestRelease#test_the_tag_page_answering_badly_does_not_matter","name":"test_the_tag_page_answering_badly_does_not_matter","status":"passed","testResultsByEnv":{"default":"d93d32dee0a794db8ccd70bf63721240"}}
