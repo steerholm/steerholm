@@ -52,12 +52,12 @@ def test_update_check_reports_available_update():
         update_available=True,
     )
 
-    with patch("steerholm.main.update_binary", return_value=info) as update:
+    with patch("steerholm.main.find_release", return_value=info) as update:
         result = runner.invoke(app, ["update", "--check"])
 
     assert result.exit_code == 0
     assert "Update available" in result.output
-    update.assert_called_once_with(tag=None, check_only=True, force=False)
+    update.assert_called_once_with(tag=None)
 
 
 def test_update_reports_up_to_date():
@@ -66,12 +66,12 @@ def test_update_reports_up_to_date():
         update_available=False,
     )
 
-    with patch("steerholm.main.update_binary", return_value=info) as update:
+    with patch("steerholm.main.find_release", return_value=info) as update:
         result = runner.invoke(app, ["update"])
 
     assert result.exit_code == 0
     assert "already up to date" in result.output
-    update.assert_called_once_with(tag=None, check_only=True, force=False)
+    update.assert_called_once_with(tag=None)
 
 
 def test_update_installs_after_confirmation():
@@ -80,13 +80,13 @@ def test_update_installs_after_confirmation():
         update_available=True,
     )
 
-    with patch("steerholm.main.update_binary", return_value=info) as check, \
+    with patch("steerholm.main.find_release", return_value=info) as check, \
          patch("steerholm.main.run_update_installer") as installer:
         result = runner.invoke(app, ["update"], input="y\n")
 
     assert result.exit_code == 0
     assert "Updated Steerholm to v0.1.2" in result.output
-    check.assert_called_once_with(tag=None, check_only=True, force=False)
+    check.assert_called_once_with(tag=None)
     installer.assert_called_once_with("v0.1.2")
 
 
@@ -96,7 +96,7 @@ def test_update_yes_skips_confirmation():
         update_available=True,
     )
 
-    with patch("steerholm.main.update_binary", return_value=info), \
+    with patch("steerholm.main.find_release", return_value=info), \
          patch("steerholm.main.run_update_installer") as installer:
         result = runner.invoke(app, ["update", "--yes"])
 
@@ -105,7 +105,7 @@ def test_update_yes_skips_confirmation():
 
 
 def test_update_reports_errors():
-    with patch("steerholm.main.update_binary", side_effect=UpdateError("not a release binary")):
+    with patch("steerholm.main.find_release", side_effect=UpdateError("not a release binary")):
         result = runner.invoke(app, ["update"])
 
     assert result.exit_code == 1
@@ -118,7 +118,7 @@ def test_update_handles_installer_failure():
         update_available=True,
     )
 
-    with patch("steerholm.main.update_binary", return_value=info), \
+    with patch("steerholm.main.find_release", return_value=info), \
          patch("steerholm.main.run_update_installer", side_effect=UpdateError("installer exploded")):
         result = runner.invoke(app, ["update", "--yes"])
 
@@ -155,7 +155,7 @@ def test_update_loads_nothing_once_the_installer_has_run(monkeypatch, outcome):
 
     monkeypatch.setattr(os, "_exit", exit_)
     try:
-        with patch("steerholm.main.update_binary", return_value=info), \
+        with patch("steerholm.main.find_release", return_value=info), \
              patch("steerholm.main.run_update_installer", side_effect=installer):
             result = runner.invoke(app, ["update", "--yes"])
     finally:

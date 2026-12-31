@@ -17,6 +17,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
+    # The signing keys are this environment's secrets: release tags only, and
+    # the owner approves each run (RELEASING.md).
+    environment: release
 
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +42,62 @@ jobs:
             install.ps1 \
             uninstall.sh \
             uninstall.ps1 > checksums.txt
+
+      # The main keys of the newest keys file (keys/, steerholm/release_keys.py)
+      # sign: checksums.txt.<ID>.minisig (Ed25519, which `holm update` checks)
+      # and .minisig2 (SLH-DSA). Each secret holds that one minisign secret
+      # key; one that isn't would sign releases nobody accepts. The release
+      # carries every keys file, so a copy of any age can walk to these keys.
+      - name: Sign checksums.txt
+        env:
+          TAG: ${{ github.ref_name }}
+          ED25519_KEY: ${{ secrets.MINISIGN_ED25519_KEY }}
+          SLH_DSA_KEY: ${{ secrets.MINISIGN_SLH_DSA_KEY }}
+        run: |
+          set -euo pipefail
+          # minisign 2.0.1, pinned: Ubuntu's 0.11 has no SLH-DSA.
+          curl -fsSL -o "$RUNNER_TEMP/minisign.tar.gz" \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $RUNNER_TEMP/minisign.tar.gz" \
+            | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign 2>/dev/null
+          minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
+          # Each keys file is handed over by the one before, for both kinds, and
+          # the binary is built with the last.
+          python3 scripts/check_keys.py "$minisign"
+          comment="steerholm $TAG checksums.txt"
+          keys="$RUNNER_TEMP/keys"
+          # The key files are removed however the step ends.
+          trap 'rm -rf -- "$keys"' EXIT
+          mkdir -m 700 "$keys"
+          # Blank lines (a trailing newline) are dropped: minisign reads the
+          # first two lines.
+          printf '%s\n' "$ED25519_KEY" | awk 'NF' > "$keys/ed25519"
+          printf '%s\n' "$SLH_DSA_KEY" | awk 'NF' > "$keys/slh-dsa"
+          while read -r kind key; do
+            if [ ! -s "$keys/$kind" ]; then
+              echo "::error::The $kind secret is empty or not set in the release environment."
+              exit 1
+            fi
+            id=$(python3 -c 'import base64,sys; print("%016X" % int.from_bytes(base64.b64decode(sys.argv[1])[2:10], "little"))' "$key")
+            if [ "$kind" = ed25519 ]; then sig="checksums.txt.$id.minisig"; else sig="checksums.txt.$id.minisig2"; fi
+            "$minisign" -S -s "$keys/$kind" -m checksums.txt -x "$sig" -t "$comment"
+            if ! signed=$("$minisign" -VQ -P "$key" -m checksums.txt -x "$sig" 2>/dev/null); then
+              echo "::error::The $kind secret is not the main $kind key of steerholm/release_keys.py ($id)."
+              exit 1
+            fi
+            if [ "$signed" != "$comment" ]; then
+              echo "::error::The $kind signature's trusted comment is '$signed', not '$comment'."
+              exit 1
+            fi
+            echo "signed with $kind key $id"
+          done < <(python3 steerholm/release_keys.py)
+          # One signature of each kind, or the release is not signed as holm expects.
+          if [ "$(ls checksums.txt.*.minisig | wc -l)" != 1 ] || [ "$(ls checksums.txt.*.minisig2 | wc -l)" != 1 ]; then
+            echo "::error::checksums.txt must carry one Ed25519 and one SLH-DSA signature."
+            exit 1
+          fi
+          cp keys/keys.* .
 
       - name: Prepare release notes
         id: notes
@@ -67,8 +126,8 @@ jobs:
         with:
           body_path: notes.md
           # A tag with a suffix (v0.2.0-rc.1) is a pre-release: GitHub leaves it out
-          # of /releases/latest, which is what `holm update` and the installers
-          # follow, so only `--tag` / STEERHOLM_VERSION can reach it.
+          # of its latest release, which releases.steerholm.ai/download/latest
+          # leads to, so only `--tag` / STEERHOLM_VERSION can reach it.
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: ${{ steps.notes.outputs.generate }}
           files: |
@@ -80,6 +139,11 @@ jobs:
             uninstall.sh
             uninstall.ps1
             checksums.txt
+            checksums.txt.*.minisig
+            checksums.txt.*.minisig2
+            keys.*.txt
+            keys.*.txt.*.minisig
+            keys.*.txt.*.minisig2
 
   release-branch:
     # A release (not a pre-release) starts its line's release branch, release/X.Y,

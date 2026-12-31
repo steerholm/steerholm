@@ -471,8 +471,10 @@ holm version
 ### holm update
 
 Update Steerholm in place from a GitHub release (the latest by default). It
-downloads the release's install script, verifies it against the published
-checksums, and runs it as an administrator (asking for `sudo`, or a UAC prompt on
+checks the release's signed checksums (see
+[Release signatures](/reference/release-signatures)), downloads the release's
+install script and archive, checks both against those checksums, and runs the
+script on that archive as an administrator (asking for `sudo`, or a UAC prompt on
 Windows) — which installs the new binaries and restarts the services; the daemon
 brings your stored data up to the new version's format as it starts.
 Pre-releases are never installed unless you name one with `--tag`. It refuses

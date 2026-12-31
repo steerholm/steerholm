@@ -1,0 +1,4 @@
+# Signed files stay byte for byte as signed on every checkout (a Windows
+# checkout would otherwise turn their line ends into CRLF).
+keys/** -text
+tests/unit/data/minisign/** -text

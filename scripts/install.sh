@@ -84,7 +84,7 @@ info "Detected platform: ${PLATFORM}"
 # update`, or by hand — it runs itself again through sudo, with the variables
 # it reads (sudo passes on no others).
 if [ "$(id -u)" != 0 ]; then
-    [ -f "$0" ] || error "Run it as root: curl -fsSL https://steerholm.ai/install.sh | sudo bash"
+    [ -f "$0" ] || error "Run it as root: curl -fsSL https://releases.steerholm.ai/download/latest/install.sh | sudo bash"
     info "Installing for the whole machine: asking for sudo."
     # An update started from 0.1.0 or 0.1.1: see end_old_updater.
     OLD_UPDATER=""
@@ -113,8 +113,8 @@ TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"; rm -f ${SYSTEM_BIN:+"${SYSTEM_BIN}.new"} ${LINK:+"${LINK}.new"} 2>/dev/null' EXIT
 
 if [ -n "${STEERHOLM_LOCAL_ARCHIVE:-}" ]; then
-    # Local-file mode (used for testing): install from a provided archive,
-    # no download and no checksum lookup.
+    # An archive already checked: `holm update` checks it against the signed
+    # checksums.txt first, and tests pass one. No download, no checksum lookup.
     [ -f "$STEERHOLM_LOCAL_ARCHIVE" ] || error "Local archive not found: ${STEERHOLM_LOCAL_ARCHIVE}"
     info "Installing from local archive: ${STEERHOLM_LOCAL_ARCHIVE}"
     cp "$STEERHOLM_LOCAL_ARCHIVE" "${TMP_DIR}/release.tar.gz"
@@ -122,16 +122,22 @@ else
     if [ -n "${STEERHOLM_VERSION:-}" ]; then
         LATEST="v${STEERHOLM_VERSION#v}"
     else
-        # releases.steerholm.ai/latest redirects to the latest release's page,
-        # whose address ends in its tag. HEAD: only the address is needed. No
-        # -f: how the page itself answers doesn't matter once its address names
-        # the tag.
-        FINAL_URL=$(curl -sSIL -o /dev/null -w '%{url_effective}' "${RELEASES}/latest") \
-            || error "Could not reach ${RELEASES} to find the latest release. Check your connection and try again."
-        case "$FINAL_URL" in
-            */releases/tag/*) LATEST="${FINAL_URL##*/releases/tag/}"; LATEST="${LATEST%/}" ;;
-            *) LATEST="" ;;
-        esac
+        # releases.steerholm.ai/download/latest/checksums.txt redirects to
+        # GitHub, which redirects to the same file under the latest release's
+        # tag. Followed one hop at a time, with HEAD, until an address names
+        # the tag: the file itself is not needed.
+        LATEST=""
+        URL="${RELEASES}/download/latest/checksums.txt"
+        # At most 5 redirects, as holm's own lookup.
+        for _ in 1 2 3 4 5 6; do
+            case "$URL" in
+                */releases/download/*/checksums.txt)
+                    LATEST="${URL%/checksums.txt}"; LATEST="${LATEST##*/}"; break ;;
+            esac
+            URL=$(curl -sSI -o /dev/null -w '%{redirect_url}' "$URL") \
+                || error "Could not reach ${RELEASES} to find the latest release. Check your connection and try again."
+            [ -n "$URL" ] || break
+        done
     fi
     if [ -z "$LATEST" ]; then
         error "Could not determine the latest release."

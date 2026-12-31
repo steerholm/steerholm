@@ -1,0 +1,101 @@
+---
+title: Release signatures
+description: How Steerholm's releases are signed, the keys that sign it, and how to check a release yourself.
+---
+
+This page lists the keys that sign Steerholm's releases and shows how to check
+a release with them.
+
+Every release after 0.1.2 signs its `checksums.txt` in [minisign](https://jedisct1.github.io/minisign/)'s
+format, with two main keys: Ed25519, which `holm update` checks before it runs
+anything, and SLH-DSA, a post-quantum signature. Each signature is a file of its
+own, named by its key ID: `checksums.txt.<KEY ID>.minisig` (Ed25519) and
+`checksums.txt.<KEY ID>.minisig2` (SLH-DSA). Its trusted comment names the
+release: `steerholm <tag> checksums.txt`.
+
+`holm update` downloads the release's installer and archive itself, checks both
+against the signed `checksums.txt`, and gives the installer that archive, so
+what it installs is what it checked.
+
+## Keys files
+
+Which keys are the main keys is said by the keys files, `keys.<n>.txt`, which
+every release carries from `keys.1.txt` to the newest. Each lists the main key
+and three rotation keys of each kind. A new keys file is made only when keys
+change, and must be signed by 2 of the 3 rotation keys of the file before it
+and 2 of its own: the rotation keys are kept offline, so a leaked main key
+cannot name new keys. `holm` is built with the newest keys file and, before an
+update, follows the ones that come after it in the release it installs, so a
+copy of any age updates straight to the latest release.
+
+A leaked main key stays trusted by every copy that has not yet updated past
+the keys file that replaced it. Someone holding that key who also controls the
+download host can serve those copies a release signed with it, leaving out the
+newer keys file.
+
+The current keys:
+
+{/* release-keys: kept in step with steerholm/release_keys.py by a test */}
+
+| Role | Kind | Key ID | Public key |
+| --- | --- | --- | --- |
+
+{/* /release-keys */}
+
+## Checking a release by hand
+
+With minisign 2, download `checksums.txt`, its signatures and the files you
+want from the release, then:
+
+```bash
+minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
+minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig2 -P <main SLH-DSA key>
+sha256sum --check --ignore-missing checksums.txt
+```
+
+Check that the trusted comment minisign prints names the release you downloaded.
+
+A release from before a change of keys is signed with the main keys of its
+time, not the ones above: check it against the keys on this page in the docs
+for that release's version.
+
+## A first install, checked by hand
+
+The install script trusts its HTTPS download, like other install scripts: it
+comes from the same place as the release, so a check inside it would add
+nothing. To check a first install yourself, download the install script and
+the archive for your system from the release you want, with `checksums.txt`
+and its signature, check them, then run that script on that archive:
+
+```bash
+TAG=<the release, e.g. v0.2.0>
+R="https://releases.steerholm.ai/download/$TAG"
+curl -fsSL -O "$R/checksums.txt" -O "$R/checksums.txt.<KEY ID>.minisig" \
+  -O "$R/install.sh" -O "$R/steerholm-linux-x64.tar.gz"
+minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
+sha256sum --check --ignore-missing checksums.txt   # install.sh and the archive: both OK
+STEERHOLM_LOCAL_ARCHIVE="$PWD/steerholm-linux-x64.tar.gz" bash install.sh   # asks for sudo
+```
+
+On a Mac the archive is `steerholm-darwin-arm64.tar.gz`.
+
+On Windows, in PowerShell as an administrator, with minisign 2's
+`minisign.exe` on your `PATH`:
+
+```powershell
+$TAG = '<the release, e.g. v0.2.0>'
+$R = "https://releases.steerholm.ai/download/$TAG"
+foreach ($f in 'checksums.txt', 'checksums.txt.<KEY ID>.minisig', 'install.ps1', 'steerholm-windows-x64.zip') {
+    Invoke-WebRequest "$R/$f" -OutFile $f -UseBasicParsing
+}
+minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
+foreach ($f in 'install.ps1', 'steerholm-windows-x64.zip') {   # both must say OK
+    $want = (Select-String -Path checksums.txt -Pattern " \*?$([regex]::Escape($f))$").Line.Split()[0]
+    if ((Get-FileHash $f -Algorithm SHA256).Hash -eq $want) { "$f OK" } else { "$f FAILED" }
+}
+$env:STEERHOLM_LOCAL_ARCHIVE = "$PWD\steerholm-windows-x64.zip"
+Get-Content .\install.ps1 -Raw | iex
+```
+
+The last line runs the script you checked as the install command runs its
+download, so PowerShell's script policy doesn't apply to it.

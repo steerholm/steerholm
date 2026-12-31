@@ -33,7 +33,7 @@ if [ ! -e "$SERVICE" ] && [ ! -e "$BIN" ] && [ ! -e "$LINK" ] && [ ! -e "$STORE"
 Its state stays in ~/.steerholm."
 fi
 if [ "$(id -u)" != 0 ]; then
-    [ -f "$0" ] || error "Run it as root: curl -fsSL https://steerholm.ai/uninstall.sh | sudo bash"
+    [ -f "$0" ] || error "Run it as root: curl -fsSL https://releases.steerholm.ai/download/latest/uninstall.sh | sudo bash"
     exec sudo bash "$0" "$@"
 fi
 

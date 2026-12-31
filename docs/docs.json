@@ -70,7 +70,8 @@
           "reference/audit-log",
           "reference/configuration",
           "reference/policy-format",
-          "reference/error-codes"
+          "reference/error-codes",
+          "reference/release-signatures"
         ]
       }
     ]

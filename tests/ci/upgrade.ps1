@@ -126,11 +126,11 @@ if (-not $openssl) { $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe' }
 Push-Location $standin
 & $openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Stand-in CA' -keyout ca.key -out ca.crt 2>$null
 & $openssl req -newkey rsa:2048 -nodes -subj '/CN=github.com' -keyout site.key -out site.csr 2>$null
-"subjectAltName=DNS:github.com,DNS:api.github.com,DNS:steerholm.ai,DNS:releases.steerholm.ai,DNS:release-assets.githubusercontent.com`nextendedKeyUsage=serverAuth" | Set-Content san.ext -Encoding ascii
+"subjectAltName=DNS:github.com,DNS:api.github.com,DNS:releases.steerholm.ai,DNS:release-assets.githubusercontent.com`nextendedKeyUsage=serverAuth" | Set-Content san.ext -Encoding ascii
 & $openssl x509 -req -in site.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile san.ext -out site.crt 2>$null
 Pop-Location
 Import-Certificate -FilePath (Join-Path $standin 'ca.crt') -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n127.0.0.1 github.com api.github.com steerholm.ai releases.steerholm.ai release-assets.githubusercontent.com"
+Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`r`n127.0.0.1 github.com api.github.com releases.steerholm.ai release-assets.githubusercontent.com"
 Clear-DnsClientCache
 $standinLog = Join-Path $standin 'requests.log'
 Start-Process python -ArgumentList 'tests/ci/github_standin.py', '--dir', $release, '--tag', $TAG,
@@ -149,7 +149,7 @@ if ($env:ROUTE -eq 'update') {
     $rc = $LASTEXITCODE
     Check "the update succeeds (rc $rc)" { $rc -eq 0 } | Out-Null
 } else {
-    $out = powershell -NoProfile -Command "irm https://steerholm.ai/install.ps1 | iex; exit `$LASTEXITCODE" 2>&1 | Out-String
+    $out = powershell -NoProfile -Command "irm https://releases.steerholm.ai/download/latest/install.ps1 | iex; exit `$LASTEXITCODE" 2>&1 | Out-String
     $rc = $LASTEXITCODE
     Check "the install succeeds (rc $rc)" { $rc -eq 0 } | Out-Null
 }

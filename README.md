@@ -19,13 +19,13 @@
 **Linux / macOS:**
 
 ```bash
-curl -fsSL https://steerholm.ai/install.sh | sudo bash
+curl -fsSL https://releases.steerholm.ai/download/latest/install.sh | sudo bash
 ```
 
 **Windows (PowerShell as an administrator):**
 
 ```powershell
-irm https://steerholm.ai/install.ps1 | iex
+irm https://releases.steerholm.ai/download/latest/install.ps1 | iex
 ```
 
 It installs the daemon as a system service that starts at boot, adds you to the `steerholm` group, and starts the daemon. No Python or package manager is required.

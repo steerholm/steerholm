@@ -11,6 +11,11 @@ version (`holm version`) and OS you saw it on.
 
 Fixes go into the latest release. Update with `holm update`.
 
+## Release signatures
+
+Releases after 0.1.2 are signed. The keys and how to check a release are in
+[Release signatures](https://docs.steerholm.ai/reference/release-signatures).
+
 ## What Steerholm protects
 
 The [security model](https://docs.steerholm.ai/concepts/security-model) sets out

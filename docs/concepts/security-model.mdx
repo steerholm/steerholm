@@ -60,9 +60,11 @@ and the limits you should know about.
   rights. It runs no MCP and reads no configuration: it starts the servers the
   daemon asks for, within its own limits, and accepts requests only from the
   daemon's account.
-- **Verified updates.** The installer checks the release it downloads against
-  the release's published SHA-256 checksums, and installs nothing that doesn't
-  match. `holm update` also checks the install script it downloads.
+- **Signed updates.** Each release's SHA-256 checksums are signed. `holm update`
+  checks the signature with the release keys it was built with, then checks the
+  install script and the archive it downloads against those checksums, and
+  installs nothing that doesn't match. See
+  [Release signatures](/reference/release-signatures).
 
 ## Known limits
 
@@ -90,8 +92,10 @@ and the limits you should know about.
 - **The audit log records arguments as they were**, each value cut at
   80 characters. Anyone who can read it — a
   member of the group, through `holm log` — sees them. Treat it as sensitive.
-- **Checksums show a download is intact, not who made it.** They come from the
-  same release as the binaries.
+- **A first install trusts its HTTPS download.** The install script checks the
+  archive against the release's checksums, which come from the same place, so
+  they show it is intact, not who made it. To check the signature too, see
+  [A first install, checked by hand](/reference/release-signatures#a-first-install-checked-by-hand).
 - **Administrators are trusted.** Anyone with administrator rights on the machine
   can read and change Steerholm's state and start programs as anyone.
 

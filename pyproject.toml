@@ -14,7 +14,9 @@ dependencies = [
     "bcrypt>=4.0.0",
     "starlette>=0.37.0",
     "uvicorn>=0.30.0",
-    "truststore>=0.10.0"
+    "truststore>=0.10.0",
+    # Release signatures (steerholm/signatures.py).
+    "cryptography>=42.0.0"
 ]
 
 [project.scripts]

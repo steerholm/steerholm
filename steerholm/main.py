@@ -11,7 +11,7 @@ from . import __version__, admin
 from .childenv import child_env
 from .files import write_atomic
 from .models import ServerType
-from .updater import UpdateError, run_update_installer, update_binary
+from .updater import UpdateError, find_release, run_update_installer
 
 app = typer.Typer(
     help="Steerholm — an action plane for your agents, a control plane for you.",
@@ -243,7 +243,7 @@ def update(
     if not check:
         _system_install_only("update")
     try:
-        info = update_binary(tag=tag, check_only=True, force=force)
+        info = find_release(tag=tag)
     except UpdateError as e:
         console.print(f"[bold red]Error:[/bold red] {escape(str(e))}")
         raise typer.Exit(code=1)

@@ -38,6 +38,13 @@ user. Installing or updating moves a per-user install into it: see
   company or an antivirus installed is trusted with nothing to set.
 - A [Security model](https://docs.steerholm.ai/concepts/security-model) page,
   and `SECURITY.md` for reporting vulnerabilities.
+- Releases are signed: each release's `checksums.txt` carries a minisign
+  signature from an Ed25519 key and one from an SLH-DSA (post-quantum) key.
+  `holm update` checks the Ed25519 signature, refuses a release that is
+  unsigned or signed by a key it doesn't trust, then downloads the install
+  script and the archive itself, checks both, and installs that archive. The
+  keys and how to check a release by hand are in
+  [Release signatures](https://docs.steerholm.ai/reference/release-signatures).
 - Servers and agents record their owner: the account that added them, shown by
   `holm list` and `holm show`. A server runs as its owner. Existing ones get the
   account they ran as. Root, SYSTEM, LocalService and NetworkService
@@ -47,9 +54,16 @@ user. Installing or updating moves a per-user install into it: see
 
 - The install scripts, `holm update`, `holm start` and `holm stop` need an
   administrator: they ask for `sudo`, or a UAC prompt on Windows. The install
-  is now `curl -fsSL https://steerholm.ai/install.sh | sudo bash`, or on
-  Windows `irm https://steerholm.ai/install.ps1 | iex` in PowerShell as an
-  administrator.
+  is now
+  `curl -fsSL https://releases.steerholm.ai/download/latest/install.sh | sudo bash`,
+  or on Windows
+  `irm https://releases.steerholm.ai/download/latest/install.ps1 | iex` in
+  PowerShell as an administrator.
+- Every download, the scripts included, and every release lookup is from
+  `releases.steerholm.ai`: `/download/latest/<file>` for the latest release,
+  `/download/<tag>/<file>` for a given one. `holm` and the scripts no longer ask
+  the GitHub API, and the scripts are no longer at `steerholm.ai/install.sh`
+  and `steerholm.ai/install.ps1`.
 - The state is in the system install's folder, readable only by the daemon's
   account: `/var/lib/steerholm`, `/Library/Application Support/Steerholm`, or
   `%ProgramData%\Steerholm\state`. The CLI's update check is cached per person

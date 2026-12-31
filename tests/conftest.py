@@ -99,6 +99,127 @@ def _private_admin_channel(monkeypatch):
     yield
     shutil.rmtree(directory, ignore_errors=True)
 
+class ReleaseKey:
+    """A release signing key for tests, signing as minisign does (Ed25519, the
+    file's BLAKE2b-512 signed, then the signature and its trusted comment).
+    tests/unit/test_signatures.py checks the format against minisign itself."""
+
+    def __init__(self):
+        import secrets
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        self._key = Ed25519PrivateKey.generate()
+        self._id = secrets.token_bytes(8)
+        raw = self._key.public_key().public_bytes_raw()
+        self.public = _b64(b"Ed" + self._id + raw)
+
+    def sign(self, message: bytes, comment: str) -> str:
+        import hashlib
+        signature = self._key.sign(hashlib.blake2b(message).digest())
+        comment_signature = self._key.sign(signature + comment.encode())
+        return (f"untrusted comment: test\n{_b64(b'ED' + self._id + signature)}\n"
+                f"trusted comment: {comment}\n{_b64(comment_signature)}\n")
+
+
+def _b64(data: bytes) -> str:
+    import base64
+    return base64.b64encode(data).decode()
+
+
+class KeySet:
+    """A keys file for tests: a main key and three rotation keys that sign
+    (Ed25519, what `holm update` checks), and SLH-DSA keys of the right form
+    that never sign (nothing in `holm` checks them yet)."""
+
+    def __init__(self, number=1, main=None, rotation=None):
+        import secrets
+        self.number = number
+        self.main = main or ReleaseKey()
+        self.rotation = list(rotation or [ReleaseKey() for _ in range(3)])
+        self.slh_dsa = [_b64(b"SL" + secrets.token_bytes(40)) for _ in range(4)]
+
+    def successor(self, main=None, rotation=None):
+        """The next keys file: new keys unless given, the same SLH-DSA ones."""
+        following = KeySet(self.number + 1, main, rotation)
+        following.slh_dsa = self.slh_dsa
+        return following
+
+    @property
+    def name(self):
+        return f"keys.{self.number}.txt"
+
+    def text(self):
+        lines = [f"steerholm keys {self.number}", f"main ed25519 {self.main.public}",
+                 f"main slh-dsa {self.slh_dsa[0]}"]
+        lines += [f"rotation ed25519 {key.public}" for key in self.rotation]
+        lines += [f"rotation slh-dsa {key}" for key in self.slh_dsa[1:]]
+        return "\n".join(lines) + "\n"
+
+    def signed(self, *signers):
+        """This keys file and its signatures by `signers`, by file name."""
+        from steerholm import signatures
+        files = {self.name: self.text().encode()}
+        for key in signers:
+            files[signatures.signature_name(self.name, key.public)] = \
+                key.sign(files[self.name], f"steerholm keys {self.number}").encode()
+        return files
+
+
+class FakeRelease:
+    """A release's files, served by tag and name as `holm update` downloads
+    them; anything else is a 404. Signed by nothing until `sign` is called."""
+
+    def __init__(self, monkeypatch, tag="v0.9.0", system="Linux"):
+        import hashlib
+        from steerholm import updater
+        self.tag = tag
+        self.installer = b"#!/bin/sh\necho installing\n"
+        self.archive = b"the archive holm checked"
+        # The asset names on an x86_64 machine, whatever runs the test.
+        monkeypatch.setattr(updater.platform, "machine", lambda: "x86_64")
+        self.installer_name = updater.installer_asset_name(system)
+        self.archive_name = updater.archive_asset_name(system)
+        self.checksums = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in
+                                 ((self.installer_name, self.installer),
+                                  (self.archive_name, self.archive))).encode()
+        self.files = {"checksums.txt": self.checksums, self.installer_name: self.installer,
+                      self.archive_name: self.archive}
+        self.asked = []
+        monkeypatch.setattr(updater, "download_bytes", self._bytes)
+        monkeypatch.setattr(updater, "_download", lambda url, dest: dest.write_bytes(self._bytes(url)))
+
+    def _bytes(self, url, missing_ok=False):
+        from steerholm import updater
+        name = url.rsplit("/", 1)[1]
+        self.asked.append(name)
+        data = self.files.get(name) if f"/{self.tag}/" in url else None
+        if data is None:
+            if missing_ok:
+                return None
+            raise updater.UpdateError(f"404 for {url}")
+        return data
+
+    def sign(self, key, comment=None, checksums=None):
+        from steerholm import signatures
+        name = signatures.signature_name("checksums.txt", key.public)
+        self.files[name] = key.sign(checksums or self.checksums,
+                                    comment or signatures.trusted_comment_for(self.tag)).encode()
+
+
+@pytest.fixture
+def release_keys(monkeypatch):
+    """The keys file this test's binary is built with (keys file 1)."""
+    from steerholm import signatures
+    keys = KeySet()
+    monkeypatch.setattr(signatures, "KEYS", keys.text())
+    return keys
+
+
+@pytest.fixture
+def release_key(release_keys):
+    """The main key releases are signed with, for this test."""
+    return release_keys.main
+
+
 @pytest.fixture
 def system_install(monkeypatch):
     """The CLI as on a machine with the system install: the suite's

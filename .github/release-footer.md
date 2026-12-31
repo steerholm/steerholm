@@ -6,13 +6,13 @@
 **Linux / macOS**
 
 ```bash
-curl -fsSL https://steerholm.ai/install.sh | bash
+curl -fsSL https://releases.steerholm.ai/download/latest/install.sh | sudo bash
 ```
 
-**Windows (PowerShell)**
+**Windows (PowerShell as an administrator)**
 
 ```powershell
-irm https://steerholm.ai/install.ps1 | iex
+irm https://releases.steerholm.ai/download/latest/install.ps1 | iex
 ```
 
-Already running Steerholm? Run `holm update`. Every archive and script is checksummed (SHA-256) in `checksums.txt`.
+Already running Steerholm? Run `holm update`. Every archive and script is checksummed (SHA-256) in `checksums.txt`, which is signed with minisign: [Release signatures](https://docs.steerholm.ai/reference/release-signatures) has the public keys and how to check them.

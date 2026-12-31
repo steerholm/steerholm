@@ -62,7 +62,7 @@ try {
     # run said.
     if (-not (Test-Administrator)) {
         if (-not $PSCommandPath) {
-            Fail "Run it in PowerShell as an administrator: irm https://steerholm.ai/install.ps1 | iex"
+            Fail "Run it in PowerShell as an administrator: irm https://releases.steerholm.ai/download/latest/install.ps1 | iex"
         }
         Info "Installing for the whole machine: asking for an administrator."
         $said = Join-Path ([IO.Path]::GetTempPath()) "steerholm-install-$PID.log"
@@ -90,7 +90,8 @@ try {
     New-Item -ItemType Directory -Path $tmpDir | Out-Null
 
     if ($env:STEERHOLM_LOCAL_ARCHIVE) {
-        # Local-archive mode (testing): no download and no checksum lookup.
+        # An archive already checked: `holm update` checks it against the signed
+        # checksums.txt first, and tests pass one. No download, no checksum lookup.
         Info "Installing from local archive: $($env:STEERHOLM_LOCAL_ARCHIVE)"
         Copy-Item $env:STEERHOLM_LOCAL_ARCHIVE "$tmpDir\release.zip"
     } else {
@@ -98,26 +99,39 @@ try {
             $tag = "v" + ($env:STEERHOLM_VERSION -replace '^v', '')
         } else {
             Info "Finding the latest release..."
-            # releases.steerholm.ai/latest redirects to the latest release's
-            # page, whose address ends in its tag. HEAD: only the address is
-            # needed. How the page itself answers doesn't matter once its
-            # address names the tag.
-            $lookupError = $null
-            try {
-                $response = (Invoke-WebRequest -Uri "$Releases/latest" -Method Head -UseBasicParsing).BaseResponse
-            } catch {
-                $lookupError = $_
-                $response = $_.Exception.Response
+            # releases.steerholm.ai/download/latest/checksums.txt redirects to
+            # GitHub, which redirects to the same file under the latest
+            # release's tag. Followed one hop at a time, with HEAD, until an
+            # address names the tag: the file itself is not needed.
+            # HttpWebRequest leaves redirects unfollowed the same way in
+            # Windows PowerShell and PowerShell 7.
+            $url = "$Releases/download/latest/checksums.txt"
+            $tag = $null
+            # At most 5 redirects, as holm's own lookup.
+            for ($i = 0; $i -le 5; $i++) {
+                if ($url -match '/releases/download/([^/]+)/checksums\.txt$') { $tag = $Matches[1]; break }
+                $request = [System.Net.HttpWebRequest]::Create($url)
+                $request.Method = 'HEAD'
+                $request.AllowAutoRedirect = $false
+                $request.UserAgent = 'steerholm'
+                try {
+                    $response = $request.GetResponse()
+                } catch {
+                    # PowerShell wraps the WebException; its Response is the
+                    # server's answer, if one came.
+                    $webError = $_.Exception
+                    while ($webError -and -not ($webError -is [System.Net.WebException])) { $webError = $webError.InnerException }
+                    $response = if ($webError) { $webError.Response }
+                    if (-not $response) {
+                        Fail "Could not reach $Releases to find the latest release ($($_.Exception.Message)). Check your connection and try again."
+                    }
+                }
+                $location = $response.Headers['Location']
+                $response.Close()
+                if (-not $location) { break }
+                $url = ([System.Uri]::new([System.Uri]$url, $location)).AbsoluteUri
             }
-            # Windows PowerShell and PowerShell 7 keep the final address in different places.
-            $final = if ($response.ResponseUri) { $response.ResponseUri.AbsoluteUri } elseif ($response) { $response.RequestMessage.RequestUri.AbsoluteUri }
-            if ($final -match '/releases/tag/([^/]+)/?$') {
-                $tag = $Matches[1]
-            } elseif ($lookupError) {
-                Fail "Could not reach $Releases to find the latest release ($($lookupError.Exception.Message)). Check your connection and try again."
-            } else {
-                Fail "Could not determine the latest release."
-            }
+            if (-not $tag) { Fail "Could not determine the latest release." }
         }
         $assetName = "steerholm-$Platform.zip"
 

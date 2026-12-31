@@ -19,11 +19,11 @@ control it with the `holm` CLI.
     <CodeGroup>
 
     ```bash Linux / macOS
-    curl -fsSL https://steerholm.ai/install.sh | sudo bash
+    curl -fsSL https://releases.steerholm.ai/download/latest/install.sh | sudo bash
     ```
 
     ```powershell Windows (PowerShell as an administrator)
-    irm https://steerholm.ai/install.ps1 | iex
+    irm https://releases.steerholm.ai/download/latest/install.ps1 | iex
     ```
 
     </CodeGroup>
@@ -124,7 +124,8 @@ It:
 
 1. Asks for an administrator (sudo, or a UAC prompt on Windows; over SSH on
    Windows, run it from an elevated prompt).
-2. Downloads the new release's installer, checks it, and runs it.
+2. Checks the new release's signature, downloads its installer and archive,
+   checks both, and runs the installer on that archive.
 3. Puts the new binaries in place and restarts the services on them.
 4. The new daemon brings your stored data up to the new version's format when it
    starts (see [Upgrading stored data](/reference/configuration#upgrading-stored-data)).
@@ -165,11 +166,11 @@ finds everything as it was.
 <CodeGroup>
 
 ```bash Linux / macOS
-curl -fsSL https://steerholm.ai/uninstall.sh | sudo bash
+curl -fsSL https://releases.steerholm.ai/download/latest/uninstall.sh | sudo bash
 ```
 
 ```powershell Windows (PowerShell as an administrator)
-irm https://steerholm.ai/uninstall.ps1 | iex
+irm https://releases.steerholm.ai/download/latest/uninstall.ps1 | iex
 ```
 
 </CodeGroup>
@@ -181,11 +182,11 @@ stay there):
 <CodeGroup>
 
 ```bash Linux / macOS
-curl -fsSL https://steerholm.ai/uninstall.sh | sudo bash -s -- --purge
+curl -fsSL https://releases.steerholm.ai/download/latest/uninstall.sh | sudo bash -s -- --purge
 ```
 
 ```powershell Windows (PowerShell as an administrator)
-& ([scriptblock]::Create((irm https://steerholm.ai/uninstall.ps1))) -Purge
+& ([scriptblock]::Create((irm https://releases.steerholm.ai/download/latest/uninstall.ps1))) -Purge
 ```
 
 </CodeGroup>

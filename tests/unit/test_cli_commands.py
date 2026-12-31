@@ -818,7 +818,7 @@ def test_status_win32_when_the_daemon_does_not_answer(windows, daemon_down, stat
 def test_the_system_installs_commands_refuse_beside_a_daemon_of_ones_own(command, monkeypatch, tmp_path):
     monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
     service = MagicMock()
-    for name in ("subprocess.run", "steerholm.main.update_binary",
+    for name in ("subprocess.run", "steerholm.main.find_release",
                  "steerholm.main.run_update_installer", "steerholm.main._report_daemon",
                  "os._exit"):
         monkeypatch.setattr(name, service)
@@ -853,7 +853,7 @@ def test_a_data_command_says_the_system_installs_daemon_holds_the_pipe(monkeypat
 
 def test_update_check_runs_beside_a_daemon_of_ones_own(monkeypatch, tmp_path):
     monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr("steerholm.main.update_binary",
+    monkeypatch.setattr("steerholm.main.find_release",
                         lambda **kw: MagicMock(update_available=False))
     assert runner.invoke(app, ["update", "--check"]).exit_code == 0
 
@@ -961,7 +961,7 @@ def test_notify_update_cache_write_failure_is_silent(tmp_path, monkeypatch):
 def test_update_check_up_to_date(monkeypatch):
     from steerholm.updater import ReleaseInfo
     info = ReleaseInfo(tag="v0.0.1", update_available=False)
-    monkeypatch.setattr("steerholm.main.update_binary", MagicMock(return_value=info))
+    monkeypatch.setattr("steerholm.main.find_release", MagicMock(return_value=info))
     result = runner.invoke(app, ["update", "--check"])
     assert "up to date" in result.output.lower()
 
@@ -1236,7 +1236,7 @@ def test_update_config_shows_the_check_on_by_default(cli):
 
 
 def test_update_set_turns_it_off_for_the_machine(cli, monkeypatch):
-    monkeypatch.setattr("steerholm.updater.update_binary",
+    monkeypatch.setattr("steerholm.updater.find_release",
                         MagicMock(side_effect=AssertionError("not an update")))
     result = runner.invoke(app, ["update", "set", "--check", "off"])
     assert result.exit_code == 0, result.output
@@ -1900,8 +1900,9 @@ class TestWindowsInstallerFailures:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="install.sh is the Unix installer")
 class TestUnixInstallerFindsTheLatestRelease:
-    """The latest release is where releases.steerholm.ai/latest leads: GitHub's
-    page for it, whose address ends in its tag. A stand-in curl answers for the
+    """The latest release is named by where
+    releases.steerholm.ai/download/latest/checksums.txt leads: GitHub sends it
+    to the same file under the release's tag. A stand-in curl answers for the
     network."""
 
     def _run(self, tmp_path, curl_script):
@@ -1922,32 +1923,32 @@ class TestUnixInstallerFindsTheLatestRelease:
                                 capture_output=True, text=True, timeout=60)
         return result.returncode, result.stdout + result.stderr
 
-    # Asked for the address (-w), it prints where the redirects ended; any
-    # download fails, so the run stops right after the lookup.
-    _ENDS_AT = ('case "$*" in *url_effective*) printf %s "{0}"; exit 0 ;; esac\n'
-                'exit 22\n')
+    # Asked where an address redirects to (-w), it answers as the releases
+    # host and GitHub do, with the last hop given; any download fails, so the
+    # run stops right after the lookup.
+    _LEADS_TO = ('case "$*" in\n'
+                 '  *redirect_url*/download/latest/checksums.txt*) '
+                 'printf %s "https://github.com/steerholm/steerholm/releases/latest/download/checksums.txt"; exit 0 ;;\n'
+                 '  *redirect_url*/releases/latest/download/checksums.txt*) printf %s "{0}"; exit 0 ;;\n'
+                 '  *redirect_url*) exit 0 ;;\n'
+                 'esac\n'
+                 'exit 22\n')
 
     def test_the_tag_is_read_from_where_latest_leads(self, tmp_path):
-        rc, out = self._run(tmp_path, self._ENDS_AT.format(
-            "https://github.com/steerholm/steerholm/releases/tag/v9.9.9"))
+        rc, out = self._run(tmp_path, self._LEADS_TO.format(
+            "https://github.com/steerholm/steerholm/releases/download/v9.9.9/checksums.txt"))
         assert rc != 0
         assert "Downloading v9.9.9" in out
         assert "for v9.9.9" in out
         asked = (tmp_path / "curl.log").read_text()
         # Both through the releases host: the lookup, then the release's file.
-        assert "https://releases.steerholm.ai/latest" in asked
+        assert "https://releases.steerholm.ai/download/latest/checksums.txt" in asked
         assert "https://releases.steerholm.ai/download/v9.9.9/steerholm-" in asked
-
-    def test_the_tag_page_answering_badly_does_not_matter(self, tmp_path):
-        # As curl -f does when the last answer is an error (a 429 from GitHub).
-        rc, out = self._run(tmp_path, self._ENDS_AT.format(
-            "https://github.com/steerholm/steerholm/releases/tag/v9.9.9").replace(
-            "exit 0 ;;", 'for a; do case "$a" in --*) ;; -*f*) exit 22 ;; esac; done; exit 0 ;;', 1))
-        assert "Downloading v9.9.9" in out
+        # Once an address names the tag, it is not asked for.
+        assert "https://github.com/steerholm/steerholm/releases/download/v9.9.9/checksums.txt" not in asked
 
     def test_an_address_without_a_tag_is_refused(self, tmp_path):
-        rc, out = self._run(tmp_path, self._ENDS_AT.format(
-            "https://github.com/steerholm/steerholm/releases"))
+        rc, out = self._run(tmp_path, self._LEADS_TO.format("https://github.com/steerholm/steerholm/releases"))
         assert rc != 0
         assert "Could not determine the latest release." in out
         assert "Downloading" not in out
@@ -1959,11 +1960,12 @@ class TestUnixInstallerFindsTheLatestRelease:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows installer, run as an administrator")
-@pytest.mark.parametrize("tag_page", [200, 429])
-def test_windows_installer_reads_the_tag_from_where_latest_leads(tmp_path, tag_page):
-    # A local site stands in for releases.steerholm.ai: /latest redirects to a
-    # release page, and every download is missing, so the run stops after the
-    # lookup.
+@pytest.mark.parametrize("tagged_file", [200, 429])
+def test_windows_installer_reads_the_tag_from_where_latest_leads(tmp_path, tagged_file):
+    # A local site stands in for releases.steerholm.ai and GitHub: the latest
+    # checksums.txt redirects to GitHub's latest download, then to the same
+    # file under its tag, and every download is missing, so the run stops
+    # after the lookup.
     import http.server
     import os
     import shutil
@@ -1977,11 +1979,14 @@ def test_windows_installer_reads_the_tag_from_where_latest_leads(tmp_path, tag_p
 
     class Site(http.server.BaseHTTPRequestHandler):
         def _answer(self):
-            if self.path == "/latest":
+            if self.path == "/download/latest/checksums.txt":
                 self.send_response(302)
-                self.send_header("Location", "/steerholm/steerholm/releases/tag/v9.9.9")
-            elif self.path.endswith("/releases/tag/v9.9.9"):
-                self.send_response(tag_page)    # how it answers doesn't matter
+                self.send_header("Location", "/steerholm/steerholm/releases/latest/download/checksums.txt")
+            elif self.path == "/steerholm/steerholm/releases/latest/download/checksums.txt":
+                self.send_response(302)
+                self.send_header("Location", "/steerholm/steerholm/releases/download/v9.9.9/checksums.txt")
+            elif self.path.endswith("/releases/download/v9.9.9/checksums.txt"):
+                self.send_response(tagged_file)    # never asked for: the address names the tag
             else:
                 self.send_response(404)
             self.send_header("Content-Length", "0")

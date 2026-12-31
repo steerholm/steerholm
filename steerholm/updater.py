@@ -12,17 +12,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import __version__
+from . import __version__, signatures
 from .childenv import child_env
 
 
-# Every lookup goes through releases.steerholm.ai, which redirects to GitHub's
-# release pages and downloads (web addresses, not GitHub's rate-limited API).
-# Where the files are kept is the redirects' business; a host of its own keeps
-# them apart from the website.
+# Every lookup and download goes through releases.steerholm.ai, which redirects
+# to GitHub's release downloads (web addresses, not GitHub's rate-limited API):
+# /download/<tag>/<file> and /download/latest/<file>. Where the files are kept
+# is the redirects' business; a host of its own keeps them apart from the
+# website.
 RELEASES = "https://releases.steerholm.ai"
-LATEST_URL = f"{RELEASES}/latest"
 DOWNLOADS = f"{RELEASES}/download"
+LATEST_URL = f"{DOWNLOADS}/latest/checksums.txt"
 
 
 class UpdateError(RuntimeError):
@@ -134,8 +135,9 @@ def _follow(url: str, timeout: float, done=lambda url: False) -> str:
     raise UpdateError(f"Too many redirects from {url}.")
 
 
-# The latest-release page's address names its tag: .../releases/tag/v0.2.0.
-_TAG_IN_PATH = re.compile(r"/releases/tag/([^/]+)/?$")
+# GitHub sends the latest release's file to the same file under its tag:
+# .../releases/download/v0.2.0/checksums.txt.
+_TAG_IN_PATH = re.compile(r"/releases/download/([^/]+)/checksums\.txt$")
 
 
 def _tag_in(url: str) -> Optional[str]:
@@ -145,8 +147,8 @@ def _tag_in(url: str) -> Optional[str]:
 
 def fetch_latest_tag(timeout: float = 30.0) -> str:
     """The latest release's tag (pre-releases are never the latest): the
-    address releases.steerholm.ai/latest leads to names it, so the page is not
-    asked for."""
+    address releases.steerholm.ai/download/latest/checksums.txt leads to names
+    it, so the file is not downloaded."""
     try:
         final = _follow(LATEST_URL, timeout, done=_tag_in)
     except urllib.error.HTTPError as e:
@@ -154,7 +156,7 @@ def fetch_latest_tag(timeout: float = 30.0) -> str:
     tag = _tag_in(final)
     if not tag or not _VERSION.fullmatch(tag):
         raise UpdateError(f"Could not tell the latest release from {LATEST_URL} (it led to {final}).")
-    return tag
+    return normalize_tag(tag)
 
 
 def _require_release(tag: str) -> None:
@@ -205,35 +207,114 @@ def verify_checksum(path: Path, checksums_text: str) -> None:
         raise UpdateError(f"Checksum verification failed for {path.name}.")
 
 
-def download_text(url: str) -> str:
+# How many keys files one update may walk (TUF's default for its root files).
+MAX_KEYS_FILES = 256
+
+
+def download_bytes(url: str, missing_ok: bool = False) -> Optional[bytes]:
+    """The file at `url`; None for a 404 when `missing_ok`."""
     request = urllib.request.Request(url, headers={"User-Agent": "steerholm"})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return response.read().decode("utf-8")
+            data = response.read()
+    except urllib.error.HTTPError as e:
+        if missing_ok and e.code == 404:
+            return None
+        raise _unreachable(url, e) from e
     except _UNREACHABLE as e:
         raise _unreachable(url, e) from e
+    return data
 
 
-def download_installer(tag: str, destination: Path, system: Optional[str] = None) -> Path:
-    name = installer_asset_name(system)
-    installer_path = destination / name
-    _download(download_url(tag, name), installer_path)
+def _fetch(tag: str):
+    """A release's small files by name, for signatures.py: None when missing."""
+    def fetch(name: str) -> Optional[str]:
+        data = download_bytes(download_url(tag, name), missing_ok=True)
+        return None if data is None else data.decode("utf-8", "replace")
+    return fetch
 
+
+def trusted_keys(tag: str) -> signatures.Keys:
+    """The keys this binary trusts for `tag`: the keys file it was built with,
+    then each keys file after it that the release carries, each handed over by
+    the one before. Raises UpdateError."""
+    keys = signatures.built_in()
+    if keys is None:
+        raise UpdateError("This build has no release keys, so it cannot check a release. "
+                          "Nothing was installed.")
+    fetch = _fetch(tag)
+    for _ in range(MAX_KEYS_FILES):
+        data = download_bytes(download_url(tag, signatures.keys_file_name(keys.number + 1)),
+                              missing_ok=True)
+        if data is None:
+            return keys
+        try:
+            keys = signatures.hand_over(keys, data, fetch)
+        except signatures.SignatureError as e:
+            raise UpdateError(f"{tag}'s keys do not follow from the ones this build trusts: {e} "
+                              "Nothing was installed.") from e
+    raise UpdateError(f"{tag} carries more than {MAX_KEYS_FILES} new keys files. Nothing was installed.")
+
+
+def verify_signed(tag: str, checksums: bytes) -> None:
+    """checksums.txt is signed for this release by the main key of the keys
+    this binary trusts for it. Raises UpdateError."""
+    keys = trusted_keys(tag)
+    try:
+        signatures.check_release(keys, tag, checksums, _fetch(tag))
+    except signatures.SignatureError as e:
+        raise UpdateError(f"{e} `holm update` will not install it. Nothing was installed.") from e
+
+
+def archive_asset_name(system: Optional[str] = None, machine: Optional[str] = None) -> str:
+    """The release archive install.sh and install.ps1 would download here."""
+    system = system or platform.system()
+    machine = (machine or platform.machine()).lower()
+    if system == "Linux" and machine in {"x86_64", "amd64"}:
+        return "steerholm-linux-x64.tar.gz"
+    # install.sh: an x86_64 Python on Apple Silicon reports x86_64; native Intel
+    # Macs are not supported.
+    if system == "Darwin" and machine in {"arm64", "x86_64"}:
+        return "steerholm-darwin-arm64.tar.gz"
+    if system == "Windows":
+        return "steerholm-windows-x64.zip"
+    raise UpdateError(f"Unsupported platform: {system} {machine}")
+
+
+@dataclass(frozen=True)
+class Downloaded:
+    installer: Path
+    archive: Path
+
+
+def download_release(tag: str, destination: Path, system: Optional[str] = None,
+                     machine: Optional[str] = None) -> Downloaded:
+    """The release's installer and archive, once checksums.txt's signature and
+    both their checksums check out. The installer is then given the archive,
+    so it installs exactly what was checked here."""
     # Every release publishes checksums.txt, so a missing one means its download
     # failed or was blocked — exactly when the installer must not run unverified.
     try:
-        checksums = download_text(download_url(tag, "checksums.txt"))
+        checksums = download_bytes(download_url(tag, "checksums.txt"))
     except UpdateError as e:
         raise UpdateError(
             f"Could not download checksums.txt for {tag}, so the installer cannot be "
             f"verified. Nothing was installed; try again. ({e})"
         ) from e
-    verify_checksum(installer_path, checksums)
+    verify_signed(tag, checksums)
+    text = checksums.decode("utf-8", "replace")
 
-    return installer_path
+    paths = []
+    for name in (installer_asset_name(system), archive_asset_name(system, machine)):
+        path = destination / name
+        _download(download_url(tag, name), path)
+        verify_checksum(path, text)
+        paths.append(path)
+    return Downloaded(*paths)
 
 
-def run_installer(installer_path: Path, system: Optional[str] = None, version: Optional[str] = None) -> None:
+def run_installer(installer_path: Path, system: Optional[str] = None, version: Optional[str] = None,
+                  archive: Optional[Path] = None) -> None:
     system = system or platform.system()
     if system in {"Linux", "Darwin"}:
         installer_path.chmod(0o755)
@@ -249,7 +330,13 @@ def run_installer(installer_path: Path, system: Optional[str] = None, version: O
     else:
         raise UpdateError(f"Unsupported platform: {system}")
 
-    env = child_env({"STEERHOLM_VERSION": version} if version else None)
+    extra = {}
+    if version:
+        extra["STEERHOLM_VERSION"] = version
+    if archive:
+        # Install this archive, checked by `holm`: the installer then downloads nothing.
+        extra["STEERHOLM_LOCAL_ARCHIVE"] = str(archive)
+    env = child_env(extra or None)
 
     try:
         subprocess.run(command, check=True, env=env)
@@ -259,16 +346,13 @@ def run_installer(installer_path: Path, system: Optional[str] = None, version: O
 
 def run_update_installer(tag: str, system: Optional[str] = None) -> None:
     with tempfile.TemporaryDirectory(prefix="steerholm-update-") as tmp:
-        installer = download_installer(tag, Path(tmp), system=system)
-        run_installer(installer, system, version=tag)
+        release = download_release(tag, Path(tmp), system=system)
+        run_installer(release.installer, system, version=tag, archive=release.archive)
 
 
-def update_binary(
-    tag: Optional[str] = None,
-    check_only: bool = False,
-    force: bool = False,
-    current_version: str = __version__,
-) -> ReleaseInfo:
+def find_release(tag: Optional[str] = None, current_version: str = __version__) -> ReleaseInfo:
+    """The release `holm update` would install: `tag`, checked to exist, or the
+    latest. Whether to install it is the command's call."""
     if tag:
         if not _VERSION.fullmatch(tag.strip()):
             raise UpdateError(f"Not a release tag: {tag}")
@@ -276,12 +360,4 @@ def update_binary(
         _require_release(tag)
     else:
         tag = fetch_latest_tag()
-    info = ReleaseInfo(tag=tag, update_available=is_newer(tag, current_version))
-
-    if not info.update_available and not force and normalize_tag(current_version) == normalize_tag(info.tag):
-        return info
-
-    if not check_only:
-        run_update_installer(info.tag)
-
-    return info
+    return ReleaseInfo(tag=tag, update_available=is_newer(tag, current_version))
