@@ -1,8 +1,9 @@
-"""Check the keys files in keys/ for both kinds of key, with minisign: each is
-handed over by the one before it (2 of its rotation keys and 2 of its own, as
-`holm update` checks), and the binary is built with the last one.
+"""Check the keys files in steerholm/keys/ for both kinds of key, with
+minisign: each is handed over by the one before it (2 of its rotation keys and
+2 of its own, as `holm update` checks).
 
     python3 scripts/check_keys.py <path to minisign 2>
+    python3 scripts/check_keys.py --main-keys   # "<kind> <key>" of the newest
 
 Run by the release workflow before it signs. `holm update` checks the Ed25519
 half with its own code; this checks both halves with minisign.
@@ -19,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _package = types.ModuleType("steerholm")
 _package.__path__ = [str(ROOT / "steerholm")]
 sys.modules["steerholm"] = _package
-from steerholm import release_keys, signatures  # noqa: E402
+from steerholm import signatures  # noqa: E402
 
 
 def minisign_check(minisign: str):
@@ -37,11 +38,11 @@ def minisign_check(minisign: str):
 
 
 def main(minisign: str) -> int:
-    folder = ROOT / "keys"
-    files = sorted(folder.glob("keys.*.txt"), key=lambda p: int(p.name.split(".")[1]))
+    folder = signatures.KEYS_DIR
+    files = signatures.keys_files(folder)
     numbers = [int(p.name.split(".")[1]) for p in files]
     if not files:
-        print("::error::There are no keys files in keys/: a release cannot be signed.")
+        print("::error::There are no keys files in steerholm/keys/: a release cannot be signed.")
         return 1
     if numbers != list(range(1, len(files) + 1)):
         print(f"::error::The keys files are not numbered 1 to {len(files)}: {numbers}")
@@ -59,12 +60,22 @@ def main(minisign: str) -> int:
             except signatures.SignatureError as e:
                 print(f"::error::{path.name} ({kind}): {e}")
                 return 1
-    if release_keys.KEYS != files[-1].read_text(encoding="utf-8"):
-        print(f"::error::steerholm/release_keys.py is not {files[-1].name}.")
+    print(f"The keys files 1 to {len(files)} hand over.")
+    return 0
+
+
+def main_keys() -> int:
+    keys = signatures.built_in()
+    if keys is None:
+        print("There are no keys files in steerholm/keys/.", file=sys.stderr)
         return 1
-    print(f"The keys files 1 to {len(files)} hand over, and the binary is built with {files[-1].name}.")
+    for kind in (signatures.ED25519, signatures.SLH_DSA):
+        print(kind, keys.main[kind])
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    if len(sys.argv) != 2:
+        print("usage: check_keys.py <path to minisign 2> | --main-keys", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(main_keys() if sys.argv[1] == "--main-keys" else main(sys.argv[1]))

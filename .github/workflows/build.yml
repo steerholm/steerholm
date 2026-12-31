@@ -48,8 +48,20 @@ jobs:
       # It can only be dropped once no un-migrated install is left, which is a
       # judgement call, not something the code can decide. See
       # steerholm/migrations/m0002_key_hash_in_config.py.
+      #
+      # --collect-data steerholm: the keys files (steerholm/keys/), which
+      # `holm update` starts from.
       - name: Build holm
-        run: pyinstaller --onefile --name holm --collect-all keyrings.alt entry_holm.py
+        run: pyinstaller --onefile --name holm --collect-all keyrings.alt --collect-data steerholm entry_holm.py
+
+      # A holm without its keys files refuses every update, and its users
+      # would have to reinstall by hand.
+      - name: Check holm carries the keys files
+        shell: bash
+        run: |
+          exe=dist/holm
+          if [ "$RUNNER_OS" = Windows ]; then exe=dist/holm.exe; fi
+          python scripts/check_bundle.py "$exe"
 
       # The system install's Windows services (daemon and spawner): no console.
       # win32timezone: imported by pywin32's service framework at run time.

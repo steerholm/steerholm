@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import FakeRelease, KeySet, ReleaseKey
-from steerholm import release_keys, signatures
+from steerholm import signatures
 from steerholm import updater as _u
 
 DATA = Path(__file__).parent / "data" / "minisign"
@@ -371,27 +371,36 @@ def test_the_installer_is_given_the_archive_holm_checked(monkeypatch, release_ke
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_the_binary_starts_from_the_highest_numbered_keys_file(tmp_path):
+    for name, text in (("keys.2.txt", "two"), ("keys.10.txt", "ten"), ("keys.9.txt", "nine"),
+                       ("keys.10.txt.0123456789ABCDEF.minisig", "a signature"),
+                       ("keys.01.txt", "leading zero"), ("keys.x.txt", "not a number")):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert [p.name for p in signatures.keys_files(tmp_path)] == ["keys.2.txt", "keys.9.txt", "keys.10.txt"]
+    assert signatures._newest_keys(tmp_path) == "ten"
+    assert signatures._newest_keys(tmp_path / "missing") == ""
+
+
 def _repo_keys_files():
-    files = sorted((ROOT / "keys").glob("keys.*.txt"), key=lambda p: int(p.name.split(".")[1]))
+    files = signatures.keys_files()
     assert [int(p.name.split(".")[1]) for p in files] == list(range(1, len(files) + 1))
     return files
 
 
-def test_the_keys_files_chain_and_the_binary_is_built_with_the_last():
+def test_the_keys_files_in_the_repo_chain():
     # The same checks `holm update` makes (Ed25519; scripts/check_keys.py adds
     # SLH-DSA in the release workflow), from keys file 1.
     files = _repo_keys_files()
     if not files:
-        assert release_keys.KEYS.strip() == ""
+        assert signatures.KEYS == ""
         return
 
     def fetch(name):
-        path = ROOT / "keys" / name
+        path = signatures.KEYS_DIR / name
         return path.read_text(encoding="utf-8") if path.exists() else None
     trusted = None
     for path in files:
         trusted = signatures.hand_over(trusted, path.read_bytes(), fetch)
-    assert release_keys.KEYS == files[-1].read_text(encoding="utf-8")
 
 
 def test_the_docs_list_the_current_keys():
@@ -407,3 +416,49 @@ def test_the_docs_list_the_current_keys():
             for role, role_keys in (("Main", (keys.main[kind],)), ("Rotation", keys.rotation[kind])):
                 expected |= {(role, name, signatures.key_id(k, kind), k) for k in role_keys}
     assert listed == expected
+
+
+def test_the_key_table_script_writes_what_the_docs_check_reads(tmp_path, monkeypatch, release_keys):
+    import importlib.util
+    import re
+    import sys
+    # The script swaps in its own `steerholm` package; put ours back after.
+    monkeypatch.setitem(sys.modules, "steerholm", sys.modules["steerholm"])
+    spec = importlib.util.spec_from_file_location("key_table", ROOT / "scripts" / "key_table.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    docs = tmp_path / "release-signatures.mdx"
+    docs.write_text((ROOT / "docs" / "reference" / "release-signatures.mdx").read_text(encoding="utf-8"),
+                    encoding="utf-8")
+    monkeypatch.setattr(script, "DOCS", docs)
+    assert script.main() == 0
+    assert script.main() == 0  # a second run leaves it the same
+    text = docs.read_text(encoding="utf-8")
+    table = text.split("{/* release-keys")[1].split("{/* /release-keys */}")[0]
+    rows = re.findall(r"^\| (Main|Rotation) \| (Ed25519|SLH-DSA) \| `([0-9A-F]{16})` \| `([A-Za-z0-9+/=]+)` \|$",
+                      table, re.MULTILINE)
+    assert len(rows) == 8
+    assert {k for *_, k in rows} == set(release_keys.text().split()[5::3])
+    original = (ROOT / "docs" / "reference" / "release-signatures.mdx").read_text(encoding="utf-8")
+    assert text.split("{/* release-keys")[0] == original.split("{/* release-keys")[0]
+    assert text.split("{/* /release-keys */}")[1] == original.split("{/* /release-keys */}")[1]
+
+
+@pytest.mark.parametrize("broken", [
+    "no markers",
+    "{/* release-keys: one */}\n{/* /release-keys */}\n{/* /release-keys */}\n",
+    "{/* /release-keys */}\n{/* release-keys: after its end */}\n",
+    "{/* release-keys: split\nover lines */}\n\n{/* /release-keys */}\n",
+])
+def test_the_key_table_script_refuses_broken_markers(tmp_path, monkeypatch, release_keys, broken):
+    import importlib.util
+    import sys
+    monkeypatch.setitem(sys.modules, "steerholm", sys.modules["steerholm"])
+    spec = importlib.util.spec_from_file_location("key_table", ROOT / "scripts" / "key_table.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    docs = tmp_path / "release-signatures.mdx"
+    docs.write_text(broken, encoding="utf-8")
+    monkeypatch.setattr(script, "DOCS", docs)
+    assert script.main() == 1
+    assert docs.read_text(encoding="utf-8") == broken

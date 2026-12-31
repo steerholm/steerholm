@@ -55,6 +55,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["steerholm*"]
 
+# The keys files (steerholm/keys/), for installs from a wheel.
+[tool.setuptools.package-data]
+steerholm = ["keys/*"]
+
 # Single source of truth for the version: steerholm/__init__.py __version__.
 # Read at build time (AST, no import), so the frozen binary has no runtime
 # importlib.metadata dependency.

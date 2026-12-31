@@ -43,7 +43,7 @@ jobs:
             uninstall.sh \
             uninstall.ps1 > checksums.txt
 
-      # The main keys of the newest keys file (keys/, steerholm/release_keys.py)
+      # The main keys of the newest keys file (steerholm/keys/)
       # sign: checksums.txt.<ID>.minisig (Ed25519, which `holm update` checks)
       # and .minisig2 (SLH-DSA). Each secret holds that one minisign secret
       # key; one that isn't would sign releases nobody accepts. The release
@@ -55,16 +55,18 @@ jobs:
           SLH_DSA_KEY: ${{ secrets.MINISIGN_SLH_DSA_KEY }}
         run: |
           set -euo pipefail
-          # minisign 2.0.1, pinned: Ubuntu's 0.11 has no SLH-DSA.
+          # minisign 2.0.1, pinned: Ubuntu's 0.11 has no SLH-DSA. The hash is of
+          # the tarball whose .minisig checks against the key in minisign's
+          # README (RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3).
           curl -fsSL -o "$RUNNER_TEMP/minisign.tar.gz" \
             https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
           echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $RUNNER_TEMP/minisign.tar.gz" \
             | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign 2>/dev/null
           minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
-          # Each keys file is handed over by the one before, for both kinds, and
-          # the binary is built with the last.
+          # Each keys file is handed over by the one before, for both kinds.
           python3 scripts/check_keys.py "$minisign"
+          main_keys=$(python3 scripts/check_keys.py --main-keys)
           comment="steerholm $TAG checksums.txt"
           keys="$RUNNER_TEMP/keys"
           # The key files are removed however the step ends.
@@ -83,7 +85,7 @@ jobs:
             if [ "$kind" = ed25519 ]; then sig="checksums.txt.$id.minisig"; else sig="checksums.txt.$id.minisig2"; fi
             "$minisign" -S -s "$keys/$kind" -m checksums.txt -x "$sig" -t "$comment"
             if ! signed=$("$minisign" -VQ -P "$key" -m checksums.txt -x "$sig" 2>/dev/null); then
-              echo "::error::The $kind secret is not the main $kind key of steerholm/release_keys.py ($id)."
+              echo "::error::The $kind secret is not the main $kind key of the newest keys file ($id)."
               exit 1
             fi
             if [ "$signed" != "$comment" ]; then
@@ -91,14 +93,14 @@ jobs:
               exit 1
             fi
             echo "signed with $kind key $id"
-          done < <(python3 steerholm/release_keys.py)
+          done <<< "$main_keys"
           # One signature of each kind, or the release is not signed as holm expects.
           ed=(checksums.txt.*.minisig) slh=(checksums.txt.*.minisig2)
           if [ "${#ed[@]}" != 1 ] || [ ! -e "${ed[0]}" ] || [ "${#slh[@]}" != 1 ] || [ ! -e "${slh[0]}" ]; then
             echo "::error::checksums.txt must carry one Ed25519 and one SLH-DSA signature."
             exit 1
           fi
-          cp keys/keys.* .
+          cp steerholm/keys/keys.* .
 
       - name: Prepare release notes
         id: notes

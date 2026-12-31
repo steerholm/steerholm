@@ -5,22 +5,40 @@ Every release signs its checksums.txt with the main keys, one file per key:
 (SLH-DSA, post-quantum). Which keys are the main keys is said by the keys files,
 `keys.<n>.txt`, which every release carries from 1 to the newest: each lists the
 main key and three rotation keys of each kind, and is signed by 2 of the
-rotation keys of the file before it and 2 of its own. The binary is built with
-the newest one (release_keys.py); `holm update` walks the files that follow it
-in the release it installs, so a copy of any age trusts today's keys.
+rotation keys of the file before it and 2 of its own. The binary carries them
+(steerholm/keys/) and starts from the newest; `holm update` walks the files that
+follow it in the release it installs, so a copy of any age trusts today's keys.
 
 `holm update` checks the Ed25519 signatures; the SLH-DSA ones are checked by the
-release workflow (scripts/check_keys.py), and here once the `cryptography`
-library can. Anyone can check either by hand with minisign.
+release workflow (scripts/check_keys.py). Anyone can check either by hand with
+minisign.
 """
 import base64
 import binascii
 import hashlib
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
-from .release_keys import KEYS
+# The keys files, carried in the package and in the binary (build.yml).
+KEYS_DIR = Path(__file__).parent / "keys"
+_KEYS_NAME = re.compile(r"keys\.([1-9][0-9]*)\.txt")
+
+
+def keys_files(folder: Path = KEYS_DIR) -> list:
+    """The keys files in `folder`, oldest first."""
+    found = [(int(m.group(1)), p) for p in folder.glob("keys.*.txt") if (m := _KEYS_NAME.fullmatch(p.name))]
+    return [p for _, p in sorted(found)]
+
+
+def _newest_keys(folder: Path = KEYS_DIR) -> str:
+    files = keys_files(folder)
+    return files[-1].read_text(encoding="utf-8") if files else ""
+
+
+# The newest keys file: the keys this binary trusts to start from.
+KEYS = _newest_keys()
 
 ED25519, SLH_DSA = "ed25519", "slh-dsa"
 _PREFIX = {ED25519: b"Ed", SLH_DSA: b"SL"}

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Sign a keys file with one rotation key pair, on the maintainer's machine:
 #
-#   scripts/sign-keys.sh keys/keys.<n>.txt <rotation Ed25519 key file> <rotation SLH-DSA key file>
+#   scripts/sign-keys.sh steerholm/keys/keys.<n>.txt <rotation Ed25519 key file> <rotation SLH-DSA key file>
 #
 # Run it once per rotation key pair: keys file n needs 2 of the rotation keys
 # of keys file n-1 and 2 of its own (a pair in both signs once). minisign asks
 # for the key's passphrase. RELEASING.md says when and how.
 set -euo pipefail
 
-[ $# -eq 3 ] || { echo "usage: $0 keys/keys.<n>.txt <Ed25519 key file> <SLH-DSA key file>" >&2; exit 2; }
+[ $# -eq 3 ] || { echo "usage: $0 steerholm/keys/keys.<n>.txt <Ed25519 key file> <SLH-DSA key file>" >&2; exit 2; }
 file=$1
 minisign=${MINISIGN:-minisign}
 name=$(basename "$file")
