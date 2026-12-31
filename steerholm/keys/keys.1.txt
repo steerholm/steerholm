@@ -1,0 +1,9 @@
+steerholm keys 1
+main ed25519 RWTDM1aRvDpOinPVZM1boK7UOgeq2b2TfpwDoBtRIDP7vwk59KXVEl44
+main slh-dsa U0wVDw3tcU5KWoKtUI3qAXiHFiosDMDI0Q5PHWdB3h/LOJFo3I54RBrt
+rotation ed25519 RWTsu/+AvQC4iJL/aa/H9X5x+0SNCtGOGRwx7VW++BqW80jieL0guIv6
+rotation ed25519 RWT7aseIfHrEDx0cSJbUO55GyFWnssad05zy0dPuWAZuagJyHum3ufDG
+rotation ed25519 RWT5u8c6/BlZSLPZ9ymZpYyO8xu+UDw+EzRBV+nvTbjMheGGXuuMxZ48
+rotation slh-dsa U0z1Q2FJJI7uU/BRp2G5/E7/H7GVDb7U96vzu8wIkWJRIf9VenGPTDdN
+rotation slh-dsa U0yK2k9GjjRz7mq6AgZsS1lGRblGjp4h2f+DQQi1V8JeJD6e77EDgd3V
+rotation slh-dsa U0zF3MT9cAOazWozJ46S3w5sz8+R6tKSlUBqZ2TOuBtly6+HOletBmlL

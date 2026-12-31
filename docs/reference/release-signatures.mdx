@@ -39,6 +39,14 @@ The current keys:
 
 | Role | Kind | Key ID | Public key |
 | --- | --- | --- | --- |
+| Main | Ed25519 | `8A4E3ABC915633C3` | `RWTDM1aRvDpOinPVZM1boK7UOgeq2b2TfpwDoBtRIDP7vwk59KXVEl44` |
+| Main | SLH-DSA | `5A4A4E71ED0D0F15` | `U0wVDw3tcU5KWoKtUI3qAXiHFiosDMDI0Q5PHWdB3h/LOJFo3I54RBrt` |
+| Rotation | Ed25519 | `88B800BD80FFBBEC` | `RWTsu/+AvQC4iJL/aa/H9X5x+0SNCtGOGRwx7VW++BqW80jieL0guIv6` |
+| Rotation | Ed25519 | `0FC47A7C88C76AFB` | `RWT7aseIfHrEDx0cSJbUO55GyFWnssad05zy0dPuWAZuagJyHum3ufDG` |
+| Rotation | Ed25519 | `485919FC3AC7BBF9` | `RWT5u8c6/BlZSLPZ9ymZpYyO8xu+UDw+EzRBV+nvTbjMheGGXuuMxZ48` |
+| Rotation | SLH-DSA | `53EE8E24496143F5` | `U0z1Q2FJJI7uU/BRp2G5/E7/H7GVDb7U96vzu8wIkWJRIf9VenGPTDdN` |
+| Rotation | SLH-DSA | `EE73348E464FDA8A` | `U0yK2k9GjjRz7mq6AgZsS1lGRblGjp4h2f+DQQi1V8JeJD6e77EDgd3V` |
+| Rotation | SLH-DSA | `CD9A0370FDC4DCC5` | `U0zF3MT9cAOazWozJ46S3w5sz8+R6tKSlUBqZ2TOuBtly6+HOletBmlL` |
 
 {/* /release-keys */}
 
@@ -58,6 +66,33 @@ Check that the trusted comment minisign prints names the release you downloaded.
 A release from before a change of keys is signed with the main keys of its
 time, not the ones above: check it against the keys on this page in the docs
 for that release's version.
+
+## Checking a new keys file by hand
+
+When a release carries a keys file newer than the one you trust,
+`keys.<n>.txt`, check it before trusting its keys. Download it and its
+signatures from the release; each signature is named by the rotation key that
+made it:
+
+```bash
+R="https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>"
+curl -fsSL -O "$R/keys.<n>.txt" \
+  -O "$R/keys.<n>.txt.<KEY ID>.minisig" -O "$R/keys.<n>.txt.<KEY ID>.minisig2"
+```
+
+Repeat the two signature downloads for each signing rotation key. At least 2
+must be by rotation keys of `keys.<n-1>.txt` (the file you trust), and at
+least 2 by rotation keys of `keys.<n>.txt` itself (a key in both counts for
+both). For each, with that rotation key:
+
+```bash
+minisign -Vm keys.<n>.txt -x keys.<n>.txt.<KEY ID>.minisig -P <rotation Ed25519 key>
+minisign -Vm keys.<n>.txt -x keys.<n>.txt.<KEY ID>.minisig2 -P <rotation SLH-DSA key>
+```
+
+Check that the trusted comment minisign prints is `steerholm keys <n>`, and
+that the file's first line is the same. Its main keys then sign the releases
+that follow.
 
 ## A first install, checked by hand
 
