@@ -93,7 +93,8 @@ jobs:
             echo "signed with $kind key $id"
           done < <(python3 steerholm/release_keys.py)
           # One signature of each kind, or the release is not signed as holm expects.
-          if [ "$(ls checksums.txt.*.minisig | wc -l)" != 1 ] || [ "$(ls checksums.txt.*.minisig2 | wc -l)" != 1 ]; then
+          ed=(checksums.txt.*.minisig) slh=(checksums.txt.*.minisig2)
+          if [ "${#ed[@]}" != 1 ] || [ ! -e "${ed[0]}" ] || [ "${#slh[@]}" != 1 ] || [ ! -e "${slh[0]}" ]; then
             echo "::error::checksums.txt must carry one Ed25519 and one SLH-DSA signature."
             exit 1
           fi
