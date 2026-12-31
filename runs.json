@@ -1,5 +1,16 @@
 [
   {
+    "run_number": 112,
+    "run_id": "53052223220",
+    "date": "2026-12-31T23:13:45Z",
+    "ref": "feat/release-signatures",
+    "commit": "a95c4c5898313d59fab53ae7ff84718adfe16176",
+    "trigger": "workflow_dispatch",
+    "passed": 3402,
+    "failed": 0,
+    "skipped": 275
+  },
+  {
     "run_number": 111,
     "run_id": "53001399755",
     "date": "2026-12-31T17:22:11Z",
