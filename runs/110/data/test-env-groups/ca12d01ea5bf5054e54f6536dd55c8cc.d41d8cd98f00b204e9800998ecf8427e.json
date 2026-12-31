@@ -1,0 +1,1 @@
+{"id":"ca12d01ea5bf5054e54f6536dd55c8cc.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_cli_commands.TestUnixInstallerFindsTheLatestRelease#test_an_unreachable_site_says_so","name":"test_an_unreachable_site_says_so","status":"passed","testResultsByEnv":{"default":"39bcc60c2f6686228a46f88ecfaa8850"}}
