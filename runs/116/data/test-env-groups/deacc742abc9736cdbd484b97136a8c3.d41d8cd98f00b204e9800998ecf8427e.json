@@ -1,0 +1,1 @@
+{"id":"deacc742abc9736cdbd484b97136a8c3.d41d8cd98f00b204e9800998ecf8427e","fullName":"tests.unit.test_signatures#test_an_unsigned_release_is_refused_before_its_installer_is_downloaded","name":"test_an_unsigned_release_is_refused_before_its_installer_is_downloaded","status":"passed","testResultsByEnv":{"default":"457d7612138022007497c7fb6fbd8db4"}}

@@ -1,0 +1,2 @@
+The daemon did not start. See: C:\ProgramData\Steerholm\logs 
+(daemon/daemon.log, daemon.err; with sudo, spawner/)
