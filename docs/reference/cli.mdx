@@ -477,16 +477,18 @@ install script and archive, checks both against those checksums, and runs the
 script on that archive as an administrator (asking for `sudo`, or a UAC prompt on
 Windows) — which installs the new binaries and restarts the services; the daemon
 brings your stored data up to the new version's format as it starts.
-Pre-releases are never installed unless you name one with `--tag`. It refuses
+Pre-releases are never installed unless you name one with `--tag`, or reinstall
+the installed one with `--reinstall`. It refuses
 while `STEERHOLM_CONFIG_DIR` is set; `--check` still works.
 
-It never installs a release older than the one installed, with or without
-`--tag` or `--force`: your stored data may already be in a newer format.
+It never installs a release older than the one installed, even with `--tag`:
+your stored data may already be in a newer format.
 
 ```bash
 holm update               # install the latest release
 holm update --check       # report whether an update is available, without installing
 holm update --tag vX.Y.Z  # install a specific release tag
+holm update --reinstall   # reinstall the installed version, to repair it
 holm update --yes         # install without the confirmation prompt
 ```
 
@@ -494,7 +496,7 @@ holm update --yes         # install without the confirmation prompt
 |---|---|
 | `--check` | Report whether a newer version is available without installing |
 | `--tag` | Install a specific release tag instead of the latest (not an older one) |
-| `--force` | Reinstall the latest release even if it is already installed |
+| `--reinstall` | Reinstall the installed version, to repair an install that stopped partway. Not with `--tag` or `--check` |
 | `--yes`, `-y` | Install without confirmation |
 
 ### holm update config

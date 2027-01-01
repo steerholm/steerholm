@@ -118,8 +118,11 @@ user. Installing or updating moves a per-user install into it: see
   the daemon runs now takes effect at the next restart.
 - Neither `holm update` nor the install scripts install a release older than
   the one installed; before, `holm update --tag` and `--force` could go back,
-  and so could the scripts for a named version. `--force` reinstalls the
-  latest release.
+  and so could the scripts for a named version.
+- `holm update --force` is now `holm update --reinstall`: it reinstalls the
+  installed version, to repair it, and takes no `--tag` or `--check`. Before,
+  `--force` installed the latest release, or `--tag`'s, even when it was not
+  newer.
 
 ### Removed
 

@@ -126,22 +126,76 @@ def test_update_refuses_an_older_version(monkeypatch, tag):
     info = ReleaseInfo(tag="v" + tag.lstrip("v"), update_available=False)
     with patch("steerholm.main.find_release", return_value=info), \
          patch("steerholm.main.run_update_installer") as installer:
-        result = runner.invoke(app, ["update", "--tag", tag, "--yes", "--force"])
+        result = runner.invoke(app, ["update", "--tag", tag, "--yes"])
     assert result.exit_code == 1
     assert "does not go back to an older version" in " ".join(result.output.split())
     installer.assert_not_called()
 
 
-def test_update_force_does_not_go_back_to_an_older_latest(monkeypatch):
+def test_update_with_a_newer_pre_release_installed_is_up_to_date(monkeypatch):
     # A pre-release installed, the latest release older than it.
     monkeypatch.setattr("steerholm.main.__version__", "9.9.9-rc.1")
     info = ReleaseInfo(tag="v9.9.8", update_available=False)
     with patch("steerholm.main.find_release", return_value=info), \
          patch("steerholm.main.run_update_installer") as installer:
-        plain = runner.invoke(app, ["update", "--yes"])
-        forced = runner.invoke(app, ["update", "--yes", "--force"])
-    assert plain.exit_code == 0 and "already up to date" in plain.output
-    assert forced.exit_code == 1
+        result = runner.invoke(app, ["update", "--yes"])
+    assert result.exit_code == 0 and "already up to date" in result.output
+    installer.assert_not_called()
+
+
+@pytest.mark.parametrize("installed", ["9.9.9", "9.9.9-rc.1"])
+def test_update_reinstall_reinstalls_the_installed_version(monkeypatch, installed):
+    # Whatever the latest is: with a pre-release installed it can be older.
+    monkeypatch.setattr("steerholm.main.__version__", installed)
+    info = ReleaseInfo(tag=f"v{installed}", update_available=False)
+    with patch("steerholm.main.find_release", return_value=info) as find, \
+         patch("steerholm.main.run_update_installer") as installer:
+        result = runner.invoke(app, ["update", "--reinstall", "--yes"])
+    assert result.exit_code == 0
+    find.assert_called_once_with(tag=f"v{installed}")
+    installer.assert_called_once_with(f"v{installed}")
+
+
+@pytest.mark.parametrize("args,prompt", [
+    (["update"], "Install Steerholm v9.9.9?"),
+    (["update", "--reinstall"], "Reinstall Steerholm v9.9.9?"),
+])
+def test_update_asks_before_installing(monkeypatch, args, prompt):
+    monkeypatch.setattr("steerholm.main.__version__", "9.9.8" if args == ["update"] else "9.9.9")
+    info = ReleaseInfo(tag="v9.9.9", update_available=args == ["update"])
+    with patch("steerholm.main.find_release", return_value=info), \
+         patch("steerholm.main.run_update_installer") as installer:
+        result = runner.invoke(app, args, input="n\n")
+    assert prompt in result.output
+    installer.assert_not_called()
+
+
+@pytest.mark.parametrize("config_dir", [False, True])
+@pytest.mark.parametrize("other,flag", [(["--tag", "v9.9.9"], "--tag"), (["--check"], "--check")])
+def test_update_reinstall_takes_no_tag_or_check(monkeypatch, tmp_path, config_dir, other, flag):
+    # Refused before anything else, STEERHOLM_CONFIG_DIR's refusal included.
+    if config_dir:
+        monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    with patch("steerholm.main.find_release") as find, \
+         patch("steerholm.main.run_update_installer") as installer:
+        result = runner.invoke(app, ["update", "--reinstall", *other, "--yes"])
+    assert result.exit_code == 1
+    assert f"takes no {flag}" in " ".join(result.output.split())
+    find.assert_not_called()
+    installer.assert_not_called()
+
+
+@pytest.mark.parametrize("config_dir", [False, True])
+def test_update_reinstall_refuses_a_build_that_is_no_release(monkeypatch, tmp_path, config_dir):
+    if config_dir:
+        monkeypatch.setenv("STEERHOLM_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("steerholm.main.__version__", "9.9.9+dev")
+    with patch("steerholm.main.find_release") as find, \
+         patch("steerholm.main.run_update_installer") as installer:
+        result = runner.invoke(app, ["update", "--reinstall", "--yes"])
+    assert result.exit_code == 1
+    assert "is not a release" in " ".join(result.output.split())
+    find.assert_not_called()
     installer.assert_not_called()
 
 

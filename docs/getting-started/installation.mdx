@@ -136,9 +136,15 @@ Running the install script again does the same.
 
 Steerholm updates only forward: neither `holm update` nor the install script
 installs a release older than the one installed, since your stored data may
-already be in a newer format. Either one installs the installed version again,
-which finishes an install that stopped partway: `holm update` when you name it
-with `--tag`, the script when it is the latest.
+already be in a newer format.
+
+To finish an install that stopped partway, reinstall the installed version:
+
+```bash
+holm update --reinstall
+```
+
+The install script does the same when the installed version is the latest.
 
 Use `holm update --check` to see whether a newer version is available without installing, and `holm version` to print the installed version. See the [CLI reference](/reference/cli) for all options.
 

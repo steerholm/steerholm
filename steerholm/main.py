@@ -234,12 +234,26 @@ def update(
     ctx: typer.Context,
     tag: Optional[str] = typer.Option(None, help="Release tag to install (default: latest)"),
     check: bool = typer.Option(False, "--check", help="Check for updates without installing"),
-    force: bool = typer.Option(False, "--force", help="Reinstall the latest release even if it is already installed"),
+    reinstall: bool = typer.Option(False, "--reinstall", help="Reinstall the installed version, to repair it"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Install without confirmation"),
 ):
     """Update Steerholm from a GitHub release (latest by default)."""
     if ctx.invoked_subcommand is not None:
         return
+    # Before anything else: --reinstall names the installed version itself, and
+    # --check would then only compare it with itself.
+    if reinstall and (tag is not None or check):
+        other = "--tag" if tag is not None else "--check"
+        console.print(f"[bold red]Error:[/bold red] --reinstall reinstalls the installed version, "
+                      f"so it takes no {other}.")
+        raise typer.Exit(code=1)
+    if reinstall and "+" in __version__:
+        # A build from main (X.Y.Z+dev) is no release: there is nothing to reinstall.
+        console.print(f"[bold red]Error:[/bold red] {escape(__version__)} is not a release, "
+                      "so it cannot be reinstalled.")
+        raise typer.Exit(code=1)
+    if reinstall:
+        tag = f"v{__version__}"
     if not check:
         _system_install_only("update")
     try:
@@ -255,10 +269,10 @@ def update(
             console.print(f"[green]Steerholm is up to date:[/green] {__version__}")
         return
 
-    # An explicit --tag is a request to install that exact version (a reinstall),
-    # so only short-circuit "up to date" when no tag was named. The latest can
-    # be older than a pre-release that is installed.
-    if not info.update_available and not force and tag is None:
+    # A named tag (--tag, or --reinstall's installed version) is a request to
+    # install that exact version, so only short-circuit "up to date" when none
+    # was named. The latest can be older than a pre-release that is installed.
+    if not info.update_available and tag is None:
         console.print(f"[green]Steerholm is already up to date:[/green] {__version__}")
         return
 
@@ -270,7 +284,7 @@ def update(
         raise typer.Exit(code=1)
 
     if not yes:
-        typer.confirm(f"Install Steerholm {info.tag}?", abort=True)
+        typer.confirm(f"{'Reinstall' if reinstall else 'Install'} Steerholm {info.tag}?", abort=True)
 
     # The installer replaces the binary this process is running from. A frozen
     # build reads every module it has not loaded yet from that file, so the
