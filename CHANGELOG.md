@@ -46,8 +46,8 @@ user. Installing or updating moves a per-user install into it: see
   keys and how to check a release by hand are in
   [Release signatures](https://docs.steerholm.ai/reference/release-signatures).
 - GitHub build provenance, signed by Sigstore, for each archive and install
-  and uninstall script (each file `checksums.txt` names): check where one was built with
-  `gh attestation verify`, as
+  and uninstall script (each file `checksums.txt` names): check where one was
+  built with `gh attestation verify`, as
   [Release signatures](https://docs.steerholm.ai/reference/release-signatures)
   shows. `holm` does not use it.
 - Servers and agents record their owner: the account that added them, shown by

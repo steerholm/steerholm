@@ -32,7 +32,8 @@ It installs the daemon as a system service that starts at boot, adds you to the 
 
 **Linux and Windows:** sign out and back in once so the group applies. Then `holm status` should say `Daemon is running.`
 
-Or download binaries directly from [GitHub Releases](https://github.com/steerholm/steerholm/releases).
+To check a release's signature before installing it, see
+[A first install, checked by hand](https://docs.steerholm.ai/reference/release-signatures#a-first-install-checked-by-hand).
 
 ## Quick Start
 

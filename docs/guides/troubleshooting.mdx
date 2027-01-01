@@ -268,3 +268,36 @@ On Linux or macOS, the update prints `Terminated` (exit code 143) right after
 `Updated Steerholm to …`. That is the installer ending the previous version's
 updater once the new version is in place, so that none of the old program runs
 on; the update has succeeded. `holm version` shows the new version.
+
+### "… is older than the installed …, and Steerholm does not go back to an older version"
+
+A release older than the installed one was asked for: with `holm update --tag`,
+with the install script's `STEERHOLM_VERSION`, or by running the install script
+while a newer pre-release is installed (it installs the latest release).
+Steerholm updates only forward, since your stored data may already be in a
+format the older version can't read. Nothing was changed.
+
+To install the installed version again:
+
+```bash
+holm update --reinstall
+```
+
+The install script does the same when the installed version is the latest.
+
+### holm update says a release is not signed, or does not verify
+
+The message names what failed and ends with `Nothing was installed.`, for
+example:
+
+- `<tag> is not signed.`
+- `The signature of <tag>'s checksums.txt does not verify: …`
+- `The signature of <tag>'s checksums.txt is for something else …`
+- `<tag>'s keys do not follow from the ones this build trusts: …`
+- `<tag> carries more than … new keys files.`
+- `This build has no release keys, so it cannot check a release.`
+
+`holm update` checks the signature before it downloads anything it runs, so
+nothing was changed. Don't install that release another way, and
+[report it privately](https://github.com/steerholm/steerholm/security/advisories/new)
+with the message.

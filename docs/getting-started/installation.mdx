@@ -54,7 +54,9 @@ control it with the `holm` CLI.
 ## What the install script does
 
 1. Downloads the latest release for your platform and checks it against the
-   release's published checksums
+   release's published checksums. They show the download is intact, not who
+   made it: to check the release's signature too, see
+   [A first install, checked by hand](/reference/release-signatures#a-first-install-checked-by-hand).
 2. Installs the binaries:
    - **Linux / macOS**: `/usr/local/steerholm/holm`, linked from `/usr/local/bin/holm`
    - **Windows**: `holm.exe` and `holmd.exe` in `%ProgramFiles%\Steerholm`, added to the system `PATH`
@@ -68,8 +70,6 @@ control it with the `holm` CLI.
 
 The services start at boot, whether or not anyone signs in, and restart if they
 crash.
-
-You can also download binaries manually from the [GitHub Releases](https://github.com/steerholm/steerholm/releases) page.
 
 ## Who can use Steerholm
 
