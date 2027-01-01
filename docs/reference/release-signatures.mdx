@@ -1,10 +1,10 @@
 ---
 title: Release signatures
-description: How Steerholm's releases are signed, the keys that sign it, and how to check a release yourself.
+description: How Steerholm's releases are signed, the keys that sign them, how to check a release yourself, and how to check where it was built.
 ---
 
 This page lists the keys that sign Steerholm's releases and shows how to check
-a release with them, and where a release was built.
+a release with them and how to check where it was built.
 
 Every release after 0.1.2 signs its `checksums.txt` in [minisign](https://jedisct1.github.io/minisign/)'s
 format, with two main keys: Ed25519, which `holm update` checks before it runs
@@ -70,10 +70,21 @@ for that release's version.
 ## Checking where a release was built
 
 Every release after 0.1.2 also has GitHub build provenance for each file
-`checksums.txt` names: a [Sigstore](https://www.sigstore.dev/)-signed record,
-kept by GitHub, of the workflow and the tag that built the file. With the
-[GitHub CLI](https://cli.github.com/), signed in (`gh auth login`), for any of
-those files:
+`checksums.txt` names (the archives and the install and uninstall scripts): a
+[Sigstore](https://www.sigstore.dev/)-signed record, kept by GitHub, of the
+workflow and the tag that built it. `checksums.txt` and the keys files have
+none (nor do their signatures): check `checksums.txt` with its signatures as
+above, and a keys file as in
+[Checking a new keys file by hand](#checking-a-new-keys-file-by-hand).
+
+Checking it needs the [GitHub CLI](https://cli.github.com/) 2.68 or later,
+signed in:
+
+```bash
+gh auth login
+```
+
+Then, for any of those files:
 
 ```bash
 gh attestation verify steerholm-linux-x64.tar.gz --repo steerholm/steerholm --signer-workflow steerholm/steerholm/.github/workflows/release.yml --source-ref refs/tags/<the release, e.g. v0.2.0>
