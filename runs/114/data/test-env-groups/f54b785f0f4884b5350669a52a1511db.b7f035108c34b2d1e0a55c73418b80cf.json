@@ -1,0 +1,1 @@
+{"id":"f54b785f0f4884b5350669a52a1511db.b7f035108c34b2d1e0a55c73418b80cf","fullName":"tests.unit.test_signatures#test_the_key_table_script_refuses_broken_markers","name":"test_the_key_table_script_refuses_broken_markers[{/* /release-keys */}\\n{/* release-keys: after its end */}\\n]","status":"passed","testResultsByEnv":{"default":"c476511f77450abd2c836354dfd4e8e7"}}

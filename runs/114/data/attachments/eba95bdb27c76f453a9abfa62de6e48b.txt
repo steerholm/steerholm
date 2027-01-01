@@ -1,0 +1,1 @@
+WARNING  steerholm.permissions:permissions.py:82 The pattern '[z-a]' in a grant cannot be used (bad character range z-a), so it matches nothing. Revoke the grant and grant a corrected pattern.
