@@ -94,15 +94,6 @@ def test_run_installer_passes_version_env():
     assert captured["command"][0] == "bash"
 
 
-def test_the_installer_is_told_holm_update_runs_it():
-    # Without it, the installer refuses to run over an installed Steerholm.
-    captured = {}
-    with patch("steerholm.updater.subprocess.run", side_effect=lambda command, check, env: captured.update(env=env)), \
-         patch("pathlib.Path.chmod"):
-        run_installer(Path("/tmp/install.sh"), system="Linux")
-    assert captured["env"]["STEERHOLM_UPDATE"] == "1"
-
-
 def test_run_installer_gives_the_installer_the_users_environment(monkeypatch):
     # Not the frozen binary's: its bundled OpenSSL made the installer's curl
     # fail on Ubuntu 26.04.

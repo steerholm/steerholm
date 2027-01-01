@@ -334,9 +334,7 @@ def run_installer(installer_path: Path, system: Optional[str] = None, version: O
     else:
         raise UpdateError(f"Unsupported platform: {system}")
 
-    # The installer refuses to run over an installed Steerholm unless `holm
-    # update` runs it: that is the only way an installed one is updated.
-    extra = {"STEERHOLM_UPDATE": "1"}
+    extra = {}
     if version:
         extra["STEERHOLM_VERSION"] = version
     if archive:

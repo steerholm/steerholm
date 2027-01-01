@@ -26,7 +26,7 @@ _UPDATE_CHECK_INTERVAL = 86400  # 24h
 
 def _version_callback(value: bool):
     if value:
-        console.print(__version__)
+        console.print(__version__, highlight=False)   # plain: the install scripts read it
         raise typer.Exit()
 
 
@@ -220,7 +220,7 @@ def _parse_env(pairs: Optional[List[str]]) -> dict:
 @app.command()
 def version():
     """Show the installed Steerholm version."""
-    console.print(__version__)
+    console.print(__version__, highlight=False)   # plain: the install scripts read it
 
 
 # `update` is a group so it can carry `update config` / `update set`, as `log`

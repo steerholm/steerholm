@@ -33,6 +33,26 @@ function Exit-Installer([int]$code) {
     $e.Data["SteerholmExit"] = $code
     throw $e
 }
+# $true when version $a is older than $b, ordered as holm orders them
+# (updater._version_key): by X.Y.Z, then a pre-release (-label.N) before its
+# release, then a build from main (+dev) just after what it is built from.
+# Either one not like that: not older.
+function Get-VersionKey([string]$v) {
+    if (-not ($v -cmatch '^v?(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.(\d+))?(\+.*)?$')) { return $null }
+    # The comma keeps the key one array: PowerShell would unroll it.
+    ,@([long]$Matches[1], [long]$Matches[2], [long]$Matches[3], [int](-not $Matches[4]),
+       [string]$Matches[4], [long]$Matches[5], [int][bool]$Matches[6])
+}
+function Test-Older([string]$a, [string]$b) {
+    $x = Get-VersionKey $a
+    $y = Get-VersionKey $b
+    if ($null -eq $x -or $null -eq $y) { return $false }
+    for ($i = 0; $i -lt $x.Count; $i++) {
+        if ($x[$i] -clt $y[$i]) { return $true }
+        if ($x[$i] -cgt $y[$i]) { return $false }
+    }
+    return $false
+}
 function Test-Administrator {
     $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     return $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -66,7 +86,7 @@ try {
         }
         Info "Installing for the whole machine: asking for an administrator."
         $said = Join-Path ([IO.Path]::GetTempPath()) "steerholm-install-$PID.log"
-        $set = foreach ($name in 'STEERHOLM_VERSION', 'STEERHOLM_LOCAL_ARCHIVE', 'STEERHOLM_NO_SERVICE', 'STEERHOLM_UPDATE') {
+        $set = foreach ($name in 'STEERHOLM_VERSION', 'STEERHOLM_LOCAL_ARCHIVE', 'STEERHOLM_NO_SERVICE') {
             $value = [Environment]::GetEnvironmentVariable($name)
             if ($value) { "`$env:$name = '$($value -replace "'", "''")'; " }
         }
@@ -134,19 +154,12 @@ try {
             if (-not $tag) { Fail "Could not determine the latest release." }
         }
 
-        # An installed Steerholm is updated by `holm update` (which sets
-        # STEERHOLM_UPDATE for the installer it runs, with the archive it
-        # checked), and never goes back to an older version. Run again for the
-        # installed version, this script finishes or repairs the install; an
-        # installed one whose version can't be read is repaired. 0.1.x's
-        # per-user install is not one: this script moves it to the system
-        # install.
-        # A 0.1.x per-user install to move is not stopped either: the system
-        # install, which someone else on the machine may have made, is updated
-        # along with the move.
+        # Steerholm never goes back to an older version, as `holm update` does:
+        # its stored data may already be in a newer format. The same version
+        # installs again (finishing or repairing an install), and so does one
+        # whose version can't be read.
         $installed = Join-Path $installDir "holm.exe"
-        $perUser = Join-Path $env:LOCALAPPDATA "steerholm\bin\holm.exe"
-        if ((Test-Path $installed) -and -not $env:STEERHOLM_UPDATE -and -not (Test-Path $perUser)) {
+        if (Test-Path $installed) {
             # Read by its exit code: with "Stop", Windows PowerShell would take
             # any line it writes to stderr for a failure.
             $ErrorActionPreference = "Continue"
@@ -155,8 +168,8 @@ try {
                 $read = $LASTEXITCODE -eq 0
             } catch { $read = $false }   # one that doesn't start at all
             $ErrorActionPreference = "Stop"
-            if ($read -and $version -and $version -ne ($tag -replace '^v', '')) {
-                Fail "Steerholm is already installed with version $version. If you want to update it use the holm update command."
+            if ($read -and (Test-Older $tag $version)) {
+                Fail "$tag is older than the installed $version, and Steerholm does not go back to an older version."
             }
         }
 

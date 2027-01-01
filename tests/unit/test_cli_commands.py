@@ -1795,23 +1795,70 @@ def test_the_installer_asks_for_sudo_passing_on_what_it_reads(tmp_path):
     script = Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
     env.update(HOME=str(tmp_path), PATH=f"{stubs}:{env['PATH']}",
-               STEERHOLM_LOCAL_ARCHIVE="/tmp/a.tgz", STEERHOLM_VERSION="v9.9.9",
-               STEERHOLM_UPDATE="1")
+               STEERHOLM_LOCAL_ARCHIVE="/tmp/a.tgz", STEERHOLM_VERSION="v9.9.9")
     result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert calls.read_text().split() == ["env", "STEERHOLM_LOCAL_ARCHIVE=/tmp/a.tgz",
-                                         "STEERHOLM_VERSION=v9.9.9", "STEERHOLM_UPDATE=1",
-                                         "bash", str(script)]
+                                         "STEERHOLM_VERSION=v9.9.9", "bash", str(script)]
+
+
+# Versions in holm's order (updater._version_key), each pair checked against
+# is_newer: the install scripts order them the same way.
+_ORDERED_VERSIONS = ["0.1.0", "0.1.2", "0.1.09", "v0.1.2", "0.1.2+dev", "0.1.3", "0.2.0-alpha.1",
+                     "0.2.0-beta.3", "0.2.0-rc.1", "0.2.0-rc.1+dev", "0.2.0-rc.2",
+                     "0.2.0-rc.10", "0.2.0", "0.2.0+dev", "0.10.0", "1.0.0"]
+
+
+def _older_pairs():
+    from steerholm.updater import is_newer
+    return {(a, b): is_newer(b, a) for a in _ORDERED_VERSIONS for b in _ORDERED_VERSIONS}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Unix installer")
+def test_the_unix_installer_orders_versions_as_holm_does(tmp_path):
+    import re
+    import subprocess
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[2] / "scripts" / "install.sh").read_text()
+    function = re.search(r"^is_older\(\) \{\n.*?^\}\n", source, re.M | re.S).group(0)
+    pairs = _older_pairs()
+    lines = "".join(f'is_older {a} {b} && echo "{a} {b} 1" || echo "{a} {b} 0"\n' for a, b in pairs)
+    lines += 'is_older 0.2.0 garbage && echo "garbage 1" || echo "garbage 0"\n'
+    lines += 'is_older garbage 0.2.0 && echo "garbage 1" || echo "garbage 0"\n'
+    result = subprocess.run(["bash", "-c", function + lines], capture_output=True, text=True, timeout=60)
+    got = dict(((a, b), r == "1") for a, b, r in (l.split() for l in result.stdout.splitlines()[:-2]))
+    assert got == pairs
+    assert result.stdout.splitlines()[-2:] == ["garbage 0"] * 2     # unreadable: not older
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows installer")
+def test_the_windows_installer_orders_versions_as_holm_does():
+    import re
+    import subprocess
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[2] / "scripts" / "install.ps1").read_text()
+    functions = re.search(r"^function Get-VersionKey.*?^function Test-Administrator", source,
+                          re.M | re.S).group(0).rsplit("function Test-Administrator", 1)[0]
+    pairs = _older_pairs()
+    lines = "".join(f"'{a} {b} ' + [int](Test-Older '{a}' '{b}')\n" for a, b in pairs)
+    lines += "'garbage ' + [int](Test-Older '0.2.0' 'garbage')\n"
+    lines += "'garbage ' + [int](Test-Older 'garbage' '0.2.0')\n"
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", functions + lines],
+                            capture_output=True, text=True, timeout=120)
+    out = result.stdout.splitlines()
+    got = dict(((a, b), r == "1") for a, b, r in (l.split() for l in out[:-2]))
+    assert got == pairs, result.stderr
+    assert [l.split() for l in out[-2:]] == [["garbage", "0"]] * 2     # unreadable: not older
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux") or platform.machine() != "x86_64",
                     reason="Linux's system install (x64: its archive is named for it)")
-def test_the_installer_run_again_changes_versions_only_through_holm_update(tmp_path):
-    # Over an installed Steerholm, the script by hand installs only the
-    # installed version again; `holm update` (STEERHOLM_UPDATE) installs any.
-    # A copy, pointed at a system install of the test's own; the latest is
-    # looked up as TestUnixInstallerFindsTheLatestRelease does, and every
-    # download fails, so a run that gets past the check stops right after it.
+def test_the_installer_run_again_never_goes_back_to_an_older_version(tmp_path):
+    # Over an installed Steerholm, whoever runs it: a newer version or the same
+    # one installs, an older one is refused. A copy, pointed at a system install
+    # of the test's own; the latest is looked up as
+    # TestUnixInstallerFindsTheLatestRelease does, and every download fails, so
+    # a run that gets past the check stops right after it.
     import os
     import subprocess
     from pathlib import Path
@@ -1844,49 +1891,26 @@ def test_the_installer_run_again_changes_versions_only_through_holm_update(tmp_p
         downloads = curl_log.read_text() if curl_log.exists() else ""
         return result.stdout + result.stderr, downloads
 
-    refused = "Steerholm is already installed with version {}. If you want to update it use the holm update command."
     archive = "v0.2.0/steerholm-linux-x64.tar.gz"
-    # Another version, newer or older, named or the latest: refused before
-    # anything is downloaded.
+    # Newer than v0.2.0, named or the latest: refused before anything is downloaded.
     for installed, extra in (("0.3.0", {"STEERHOLM_VERSION": "v0.2.0"}),
-                             ("0.1.0", {"STEERHOLM_VERSION": "0.2.0"}),
+                             ("0.2.0+dev", {"STEERHOLM_VERSION": "0.2.0"}),
                              ("0.3.0", {})):
         out, downloads = run(installed, **extra)
-        assert refused.format(installed) in out
+        assert (f"v0.2.0 is older than the installed {installed}, and Steerholm does not go "
+                "back to an older version.") in out
         assert archive not in downloads
-    # The same version, one whose version can't be read, none installed, or
-    # run by `holm update`: past the check, to the download.
-    for installed, extra in (("0.2.0", {"STEERHOLM_VERSION": "v0.2.0"}), ("0.2.0", {}),
-                             ("", {}), (None, {}), ("0.3.0", {"STEERHOLM_UPDATE": "1"})):
+    # Older, the same, one whose version can't be read, or none installed:
+    # past the check, to the download.
+    for installed, extra in (("0.1.2", {"STEERHOLM_VERSION": "v0.2.0"}), ("0.2.0-rc.1", {}),
+                             ("0.2.0", {"STEERHOLM_VERSION": "v0.2.0"}), ("0.2.0", {}),
+                             ("", {}), (None, {})):
         out, downloads = run(installed, **extra)
-        assert "already installed" not in out
+        assert "older than the installed" not in out
         assert archive in downloads
     # An archive given by hand is not checked.
     out, _ = run("0.3.0", STEERHOLM_LOCAL_ARCHIVE=str(tmp_path / "missing.tar.gz"))
-    assert "already installed" not in out and "Local archive not found" in out
-
-
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")
-def test_the_installer_moving_a_per_user_install_updates_the_system_install(tmp_path):
-    # Run by a 0.1.x updater on a machine where someone else made the system
-    # install: not stopped, so the person is moved over.
-    import os
-    import subprocess
-    from pathlib import Path
-    stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    calls = tmp_path / "sudo-calls"
-    (stubs / "sudo").write_text(f'#!/bin/sh\necho "$@" > "{calls}"\n')
-    (stubs / "sudo").chmod(0o755)
-    _as_uid(stubs, 1000)
-    (tmp_path / ".local" / "bin").mkdir(parents=True)
-    (tmp_path / ".local" / "bin" / "holm").write_text("the 0.1.x binary")
-    script = Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
-    env.update(HOME=str(tmp_path), PATH=f"{stubs}:{env['PATH']}")
-    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert calls.read_text().split() == ["env", "STEERHOLM_UPDATE=1", "bash", str(script)]
+    assert "older than the installed" not in out and "Local archive not found" in out
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")

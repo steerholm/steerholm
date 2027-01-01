@@ -32,6 +32,21 @@ def test_version_command():
     assert __version__ in result.output
 
 
+@pytest.mark.parametrize("args", [["version"], ["--version"]])
+def test_the_version_is_printed_plain_even_with_colour_forced(args):
+    # The install scripts read it: coloured, they could not tell an older
+    # release from the installed one.
+    import subprocess
+    import sys
+    from pathlib import Path
+    from steerholm import __version__
+    root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "FORCE_COLOR": "1", "TTY_COMPATIBLE": "1", "PYTHONPATH": str(root)}
+    result = subprocess.run([sys.executable, "-c", f"from steerholm.main import app; app({args!r})"],
+                            env=env, capture_output=True, text=True, timeout=60)
+    assert result.stdout == __version__ + "\n", result.stderr
+
+
 def test_package_version_matches_distribution_metadata():
     # __init__.py is the single source; pyproject derives from it. Guard the two
     # against drifting apart on a future bump.

@@ -46,6 +46,32 @@ info()  { echo -e "${GREEN}[+]${NC} $1"; }
 warn()  { echo -e "${YELLOW}[!]${NC} $1"; }
 error() { echo -e "${RED}[x]${NC} $1"; exit 1; }
 
+# Succeeds when version $1 is older than $2, ordered as holm orders them
+# (updater._version_key): by X.Y.Z, then a pre-release (-label.N) before its
+# release, then a build from main (+dev) just after what it is built from.
+# Either one not like that: not older.
+is_older() {
+    local re='^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-([a-z]+)\.([0-9]+))?(\+.*)?$' a b i
+    [[ $1 =~ $re ]] || return 1
+    a=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" 1 "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]:-0}" 0)
+    [ -z "${BASH_REMATCH[4]}" ] || a[3]=0
+    [ -z "${BASH_REMATCH[7]}" ] || a[6]=1
+    [[ $2 =~ $re ]] || return 1
+    b=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" 1 "${BASH_REMATCH[5]}" "${BASH_REMATCH[6]:-0}" 0)
+    [ -z "${BASH_REMATCH[4]}" ] || b[3]=0
+    [ -z "${BASH_REMATCH[7]}" ] || b[6]=1
+    for i in 0 1 2 3 4 5 6; do
+        if [ "$i" = 4 ]; then           # the label, by name: alpha < beta < rc
+            [[ ${a[4]} < ${b[4]} ]] && return 0
+            [[ ${a[4]} > ${b[4]} ]] && return 1
+        else
+            (( 10#${a[i]} < 10#${b[i]} )) && return 0
+            (( 10#${a[i]} > 10#${b[i]} )) && return 1
+        fi
+    done
+    return 1
+}
+
 end_old_updater() {
     # Frozen first: from here it cannot run a single instruction.
     kill -STOP "$OLD_UPDATER" 2>/dev/null || return 0
@@ -91,14 +117,10 @@ if [ "$(id -u)" != 0 ]; then
     if [ -n "$OLD_UPDATER_ARCHIVE" ] && [ "$OLD_UPDATER_ARCHIVE" -ef "${INSTALL_DIR}/holm" ]; then
         OLD_UPDATER="$PPID"
     fi
-    # A 0.1.x per-user install to move: the system install, which someone else
-    # on the machine may have made, is updated along with the move.
-    if [ -e "${INSTALL_DIR}/holm" ]; then STEERHOLM_UPDATE=1; fi
     rc=0
     sudo env ${STEERHOLM_LOCAL_ARCHIVE:+STEERHOLM_LOCAL_ARCHIVE="$STEERHOLM_LOCAL_ARCHIVE"} \
         ${STEERHOLM_VERSION:+STEERHOLM_VERSION="$STEERHOLM_VERSION"} \
         ${STEERHOLM_NO_SERVICE:+STEERHOLM_NO_SERVICE="$STEERHOLM_NO_SERVICE"} \
-        ${STEERHOLM_UPDATE:+STEERHOLM_UPDATE="$STEERHOLM_UPDATE"} \
         bash "$0" || rc=$?
     if [ -n "$OLD_UPDATER" ]; then
         end_old_updater "$rc"
@@ -147,16 +169,14 @@ else
         error "Could not determine the latest release."
     fi
 
-    # An installed Steerholm is updated by `holm update` (which sets
-    # STEERHOLM_UPDATE for the installer it runs, with the archive it checked),
-    # and never goes back to an older version. Run again for the installed
-    # version, this script finishes or repairs the install; an installed one
-    # whose version can't be read is repaired. 0.1.x's per-user install is not
-    # one: this script moves it to the system install.
-    if [ -e "$SYSTEM_BIN" ] && [ -z "${STEERHOLM_UPDATE:-}" ]; then
+    # Steerholm never goes back to an older version, as `holm update` does: its
+    # stored data may already be in a newer format. The same version installs
+    # again (finishing or repairing an install), and so does one whose version
+    # can't be read.
+    if [ -e "$SYSTEM_BIN" ]; then
         INSTALLED=$("$SYSTEM_BIN" version 2>/dev/null) || INSTALLED=""
-        if [ -n "$INSTALLED" ] && [ "$INSTALLED" != "${LATEST#v}" ]; then
-            error "Steerholm is already installed with version ${INSTALLED}. If you want to update it use the holm update command."
+        if is_older "$LATEST" "$INSTALLED"; then
+            error "${LATEST} is older than the installed ${INSTALLED}, and Steerholm does not go back to an older version."
         fi
     fi
 
