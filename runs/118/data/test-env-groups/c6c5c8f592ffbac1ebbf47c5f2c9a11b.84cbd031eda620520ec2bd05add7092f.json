@@ -1,0 +1,1 @@
+{"id":"c6c5c8f592ffbac1ebbf47c5f2c9a11b.84cbd031eda620520ec2bd05add7092f","fullName":"tests.unit.test_cli#test_update_reinstall_refuses_a_build_that_is_no_release","name":"test_update_reinstall_refuses_a_build_that_is_no_release[False]","status":"passed","testResultsByEnv":{"default":"2f11767718bee77c7ce021c3457c36f4"}}

@@ -1,0 +1,13 @@
+INFO     steerholm.spawner:spawner.py:155 Spawner listening on /tmp/spcijyo1_f/s for uid 501
+INFO     steerholm:process_manager.py:85 Starting server s...
+INFO     steerholm.spawner:spawner.py:237 Started /Library/Frameworks/Python.framework/Versions/3.12/bin/python as runner (pid 2845)
+INFO     steerholm.spawner:spawner.py:251 [python 2845] stderr from the server
+INFO     steerholm.spawner:spawner.py:251 [python 2845] /Library/Frameworks/Python.framework/Versions/3.12/lib/python3.12/site-packages/pydantic_settings/sources/utils.py:51: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.
+INFO     steerholm.spawner:spawner.py:251 [python 2845]   warnings.warn(  # noqa: B028  (called from many sources at differing depths, so no stacklevel is correct)
+INFO     steerholm.spawner:spawner.py:251 [python 2845] [01/01/27 21:40:10] INFO     Processing request of type            server.py:720
+INFO     steerholm.spawner:spawner.py:251 [python 2845]                              ListToolsRequest
+INFO     steerholm:process_manager.py:160 Connected to s. Provides 3 tools.
+INFO     steerholm.spawner:spawner.py:251 [python 2845]                     INFO     Processing request of type            server.py:720
+INFO     steerholm.spawner:spawner.py:251 [python 2845]                              CallToolRequest
+INFO     steerholm:process_manager.py:168 Stopping server s...
+INFO     steerholm:process_manager.py:178 Server s stopped.
