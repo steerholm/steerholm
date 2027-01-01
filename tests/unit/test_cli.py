@@ -48,7 +48,7 @@ def test_package_version_matches_distribution_metadata():
 
 def test_update_check_reports_available_update():
     info = ReleaseInfo(
-        tag="v0.1.2",
+        tag="v9.9.9",
         update_available=True,
     )
 
@@ -76,7 +76,7 @@ def test_update_reports_up_to_date():
 
 def test_update_installs_after_confirmation():
     info = ReleaseInfo(
-        tag="v0.1.2",
+        tag="v9.9.9",
         update_available=True,
     )
 
@@ -85,14 +85,14 @@ def test_update_installs_after_confirmation():
         result = runner.invoke(app, ["update"], input="y\n")
 
     assert result.exit_code == 0
-    assert "Updated Steerholm to v0.1.2" in result.output
+    assert "Updated Steerholm to v9.9.9" in result.output
     check.assert_called_once_with(tag=None)
-    installer.assert_called_once_with("v0.1.2")
+    installer.assert_called_once_with("v9.9.9")
 
 
 def test_update_yes_skips_confirmation():
     info = ReleaseInfo(
-        tag="v0.1.2",
+        tag="v9.9.9",
         update_available=True,
     )
 
@@ -101,7 +101,43 @@ def test_update_yes_skips_confirmation():
         result = runner.invoke(app, ["update", "--yes"])
 
     assert result.exit_code == 0
-    installer.assert_called_once_with("v0.1.2")
+    installer.assert_called_once_with("v9.9.9")
+
+
+@pytest.mark.parametrize("tag", ["v0.1.2", "0.1.2", "v9.9.8", "v9.9.9-rc.1"])
+def test_update_refuses_an_older_version(monkeypatch, tag):
+    # Its stored data may be in a newer format than the older one can read.
+    monkeypatch.setattr("steerholm.main.__version__", "9.9.9")
+    info = ReleaseInfo(tag="v" + tag.lstrip("v"), update_available=False)
+    with patch("steerholm.main.find_release", return_value=info), \
+         patch("steerholm.main.run_update_installer") as installer:
+        result = runner.invoke(app, ["update", "--tag", tag, "--yes", "--force"])
+    assert result.exit_code == 1
+    assert "does not go back to an older version" in " ".join(result.output.split())
+    installer.assert_not_called()
+
+
+def test_update_force_does_not_go_back_to_an_older_latest(monkeypatch):
+    # A pre-release installed, the latest release older than it.
+    monkeypatch.setattr("steerholm.main.__version__", "9.9.9-rc.1")
+    info = ReleaseInfo(tag="v9.9.8", update_available=False)
+    with patch("steerholm.main.find_release", return_value=info), \
+         patch("steerholm.main.run_update_installer") as installer:
+        plain = runner.invoke(app, ["update", "--yes"])
+        forced = runner.invoke(app, ["update", "--yes", "--force"])
+    assert plain.exit_code == 0 and "already up to date" in plain.output
+    assert forced.exit_code == 1
+    installer.assert_not_called()
+
+
+def test_update_reinstalls_the_installed_version_when_named(monkeypatch):
+    monkeypatch.setattr("steerholm.main.__version__", "9.9.9")
+    info = ReleaseInfo(tag="v9.9.9", update_available=False)
+    with patch("steerholm.main.find_release", return_value=info), \
+         patch("steerholm.main.run_update_installer") as installer:
+        result = runner.invoke(app, ["update", "--tag", "v9.9.9", "--yes"])
+    assert result.exit_code == 0
+    installer.assert_called_once_with("v9.9.9")
 
 
 def test_update_reports_errors():
@@ -114,7 +150,7 @@ def test_update_reports_errors():
 
 def test_update_handles_installer_failure():
     info = ReleaseInfo(
-        tag="v0.1.2",
+        tag="v9.9.9",
         update_available=True,
     )
 
@@ -139,7 +175,7 @@ def test_update_loads_nothing_once_the_installer_has_run(monkeypatch, outcome):
     # A successful update ended in a zlib.error traceback and exit code 1: the
     # final message's markup imported a module from the replaced binary.
     info = ReleaseInfo(
-        tag="v0.1.2",
+        tag="v9.9.9",
         update_available=True,
     )
     refuse = _RefuseImports()
@@ -165,7 +201,7 @@ def test_update_loads_nothing_once_the_installer_has_run(monkeypatch, outcome):
     assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
     if outcome == "installed":
         assert result.exit_code == 0
-        assert "Updated Steerholm to v0.1.2." in result.output
+        assert "Updated Steerholm to v9.9.9." in result.output
     else:
         assert result.exit_code == 1
         assert "installer exploded" in result.output

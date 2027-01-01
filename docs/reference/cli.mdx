@@ -480,6 +480,9 @@ brings your stored data up to the new version's format as it starts.
 Pre-releases are never installed unless you name one with `--tag`. It refuses
 while `STEERHOLM_CONFIG_DIR` is set; `--check` still works.
 
+It never installs a release older than the one installed, with or without
+`--tag` or `--force`: your stored data may already be in a newer format.
+
 ```bash
 holm update               # install the latest release
 holm update --check       # report whether an update is available, without installing
@@ -490,8 +493,8 @@ holm update --yes         # install without the confirmation prompt
 | Option | Description |
 |---|---|
 | `--check` | Report whether a newer version is available without installing |
-| `--tag` | Install a specific release tag instead of the latest |
-| `--force` | Reinstall even if the selected version isn't newer |
+| `--tag` | Install a specific release tag instead of the latest (not an older one) |
+| `--force` | Reinstall the latest release even if it is already installed |
 | `--yes`, `-y` | Install without confirmation |
 
 ### holm update config

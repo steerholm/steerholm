@@ -1,4 +1,6 @@
-__version__ = "0.1.2"
+# A release's version only in the commit it is tagged from; `<release>+dev`
+# everywhere else, so no other build reports a released version (RELEASING.md).
+__version__ = "0.1.2+dev"
 
 # Every holm process — the CLI, and the daemon's connections to remote servers —
 # trusts the certificates the OS trusts, not a bundle of its own: a root a

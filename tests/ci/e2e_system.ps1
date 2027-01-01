@@ -163,9 +163,42 @@ $said = & $BIN status 2>&1
 $rc = $LASTEXITCODE
 Check 'holm status says it runs' Service { "$rc/$said" -eq '0/Daemon is running.' } | Out-Null
 
-# ── Update over the running daemon ───────────────────────────────────
+# ── Another version by hand: refused, nothing touched ────────────────
+# A real older release, as someone going back by hand would ask for (this
+# build is <release>+dev): changing versions is holm update's, and it never
+# goes back.
+function DaemonPid { (Get-CimInstance Win32_Service -Filter "Name='Steerholm'").ProcessId }
+$written = (Get-Item $BIN).LastWriteTimeUtc
+$pidBefore = DaemonPid
+Check 'the daemon''s process is known' Reinstall { [bool]$pidBefore } | Out-Null
+$archive = $env:STEERHOLM_LOCAL_ARCHIVE
+Remove-Item Env:STEERHOLM_LOCAL_ARCHIVE
+$env:STEERHOLM_VERSION = 'v0.1.2'
+$said = powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 2>&1 | Out-String
+$rc = $LASTEXITCODE
+Remove-Item Env:STEERHOLM_VERSION
+$env:STEERHOLM_LOCAL_ARCHIVE = $archive
+Write-Host $said
+Check 'another version is refused' Reinstall { $rc -ne 0 } | Out-Null
+Check 'it says to use holm update' Reinstall { $said -match 'use the holm update command' } | Out-Null
+# An install moves the running binaries aside (the update below checks it).
+Check 'the binaries are untouched' Reinstall {
+    (Get-Item $BIN).LastWriteTimeUtc -eq $written -and -not (Test-Path (Join-Path $installDir 'holmd.exe.old'))
+} | Out-Null
+Check 'the daemon was not restarted' Reinstall { (DaemonPid) -eq $pidBefore } | Out-Null
+
+# ── An archive by hand: installs again ───────────────────────────────
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1
 $rc = $LASTEXITCODE
+Check 'an archive by hand installs again' Reinstall { $rc -eq 0 } | Out-Null
+if (-not (Check 'the daemon is back' Reinstall { DaemonUp })) { Diagnose }
+Check 'state kept' Reinstall { (& $BIN list servers) -match 'smoke' } | Out-Null
+
+# ── Update over the running daemon, as holm update runs the installer ─
+$env:STEERHOLM_UPDATE = '1'
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1
+$rc = $LASTEXITCODE
+Remove-Item Env:STEERHOLM_UPDATE
 Check 'update succeeds' Update { $rc -eq 0 } | Out-Null
 Check 'the running binaries were moved aside' Update { Test-Path (Join-Path $installDir 'holmd.exe.old') } | Out-Null
 if (-not (Check 'daemon back after update' Update { DaemonUp })) { Diagnose }

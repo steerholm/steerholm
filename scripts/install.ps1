@@ -66,7 +66,7 @@ try {
         }
         Info "Installing for the whole machine: asking for an administrator."
         $said = Join-Path ([IO.Path]::GetTempPath()) "steerholm-install-$PID.log"
-        $set = foreach ($name in 'STEERHOLM_VERSION', 'STEERHOLM_LOCAL_ARCHIVE', 'STEERHOLM_NO_SERVICE') {
+        $set = foreach ($name in 'STEERHOLM_VERSION', 'STEERHOLM_LOCAL_ARCHIVE', 'STEERHOLM_NO_SERVICE', 'STEERHOLM_UPDATE') {
             $value = [Environment]::GetEnvironmentVariable($name)
             if ($value) { "`$env:$name = '$($value -replace "'", "''")'; " }
         }
@@ -133,6 +133,33 @@ try {
             }
             if (-not $tag) { Fail "Could not determine the latest release." }
         }
+
+        # An installed Steerholm is updated by `holm update` (which sets
+        # STEERHOLM_UPDATE for the installer it runs, with the archive it
+        # checked), and never goes back to an older version. Run again for the
+        # installed version, this script finishes or repairs the install; an
+        # installed one whose version can't be read is repaired. 0.1.x's
+        # per-user install is not one: this script moves it to the system
+        # install.
+        # A 0.1.x per-user install to move is not stopped either: the system
+        # install, which someone else on the machine may have made, is updated
+        # along with the move.
+        $installed = Join-Path $installDir "holm.exe"
+        $perUser = Join-Path $env:LOCALAPPDATA "steerholm\bin\holm.exe"
+        if ((Test-Path $installed) -and -not $env:STEERHOLM_UPDATE -and -not (Test-Path $perUser)) {
+            # Read by its exit code: with "Stop", Windows PowerShell would take
+            # any line it writes to stderr for a failure.
+            $ErrorActionPreference = "Continue"
+            try {
+                $version = (& $installed version 2>$null | Out-String).Trim()
+                $read = $LASTEXITCODE -eq 0
+            } catch { $read = $false }   # one that doesn't start at all
+            $ErrorActionPreference = "Stop"
+            if ($read -and $version -and $version -ne ($tag -replace '^v', '')) {
+                Fail "Steerholm is already installed with version $version. If you want to update it use the holm update command."
+            }
+        }
+
         $assetName = "steerholm-$Platform.zip"
 
         Info "Downloading $tag..."

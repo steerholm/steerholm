@@ -111,6 +111,12 @@ user. Installing or updating moves a per-user install into it: see
   every change goes through it. A change that fails to save — a full disk —
   leaves the daemon's configuration as it was. Editing the file by hand while
   the daemon runs now takes effect at the next restart.
+- `holm update` never installs a release older than the one installed, with
+  `--tag` or `--force` either; before, both could go back. `--force` reinstalls
+  the latest release.
+- Run again over an installed Steerholm, the install script installs only the
+  installed version again; for another version it changes nothing and says to
+  update with `holm update`.
 
 ### Removed
 

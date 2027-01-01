@@ -1,6 +1,7 @@
 """Coverage for the CLI commands and helpers in steerholm.main."""
 import json
 import os
+import platform
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -1794,11 +1795,98 @@ def test_the_installer_asks_for_sudo_passing_on_what_it_reads(tmp_path):
     script = Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
     env.update(HOME=str(tmp_path), PATH=f"{stubs}:{env['PATH']}",
-               STEERHOLM_LOCAL_ARCHIVE="/tmp/a.tgz", STEERHOLM_VERSION="v9.9.9")
+               STEERHOLM_LOCAL_ARCHIVE="/tmp/a.tgz", STEERHOLM_VERSION="v9.9.9",
+               STEERHOLM_UPDATE="1")
     result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert calls.read_text().split() == ["env", "STEERHOLM_LOCAL_ARCHIVE=/tmp/a.tgz",
-                                         "STEERHOLM_VERSION=v9.9.9", "bash", str(script)]
+                                         "STEERHOLM_VERSION=v9.9.9", "STEERHOLM_UPDATE=1",
+                                         "bash", str(script)]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or platform.machine() != "x86_64",
+                    reason="Linux's system install (x64: its archive is named for it)")
+def test_the_installer_run_again_changes_versions_only_through_holm_update(tmp_path):
+    # Over an installed Steerholm, the script by hand installs only the
+    # installed version again; `holm update` (STEERHOLM_UPDATE) installs any.
+    # A copy, pointed at a system install of the test's own; the latest is
+    # looked up as TestUnixInstallerFindsTheLatestRelease does, and every
+    # download fails, so a run that gets past the check stops right after it.
+    import os
+    import subprocess
+    from pathlib import Path
+    system_bin = tmp_path / "steerholm" / "holm"
+    system_bin.parent.mkdir()
+    script = tmp_path / "install.sh"
+    source = (Path(__file__).resolve().parents[2] / "scripts" / "install.sh").read_text()
+    pointed = source.replace('SYSTEM_BIN="/usr/local/steerholm/holm"', f'SYSTEM_BIN="{system_bin}"')
+    assert pointed != source         # else it would read the machine's own install
+    script.write_text(pointed)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    curl_log = tmp_path / "curl.log"
+    (stubs / "curl").write_text(f'#!/bin/sh\necho "$*" >> "{curl_log}"\n' + TestUnixInstallerFindsTheLatestRelease._LEADS_TO.format(
+        "https://github.com/steerholm/steerholm/releases/download/v0.2.0/checksums.txt"))
+    (stubs / "curl").chmod(0o755)
+    _as_uid(stubs, 0)                # as root, as the system install runs
+
+    def run(installed, **extra):
+        if installed is None:
+            system_bin.unlink(missing_ok=True)
+        else:
+            body = f"echo {installed}" if installed else "exit 3"
+            system_bin.write_text(f"#!/bin/sh\n{body}\n")
+            system_bin.chmod(0o755)
+        curl_log.unlink(missing_ok=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
+        env.update(HOME=str(tmp_path / "home"), PATH=f"{stubs}:{env['PATH']}", **extra)
+        result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
+        downloads = curl_log.read_text() if curl_log.exists() else ""
+        return result.stdout + result.stderr, downloads
+
+    refused = "Steerholm is already installed with version {}. If you want to update it use the holm update command."
+    archive = "v0.2.0/steerholm-linux-x64.tar.gz"
+    # Another version, newer or older, named or the latest: refused before
+    # anything is downloaded.
+    for installed, extra in (("0.3.0", {"STEERHOLM_VERSION": "v0.2.0"}),
+                             ("0.1.0", {"STEERHOLM_VERSION": "0.2.0"}),
+                             ("0.3.0", {})):
+        out, downloads = run(installed, **extra)
+        assert refused.format(installed) in out
+        assert archive not in downloads
+    # The same version, one whose version can't be read, none installed, or
+    # run by `holm update`: past the check, to the download.
+    for installed, extra in (("0.2.0", {"STEERHOLM_VERSION": "v0.2.0"}), ("0.2.0", {}),
+                             ("", {}), (None, {}), ("0.3.0", {"STEERHOLM_UPDATE": "1"})):
+        out, downloads = run(installed, **extra)
+        assert "already installed" not in out
+        assert archive in downloads
+    # An archive given by hand is not checked.
+    out, _ = run("0.3.0", STEERHOLM_LOCAL_ARCHIVE=str(tmp_path / "missing.tar.gz"))
+    assert "already installed" not in out and "Local archive not found" in out
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")
+def test_the_installer_moving_a_per_user_install_updates_the_system_install(tmp_path):
+    # Run by a 0.1.x updater on a machine where someone else made the system
+    # install: not stopped, so the person is moved over.
+    import os
+    import subprocess
+    from pathlib import Path
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    calls = tmp_path / "sudo-calls"
+    (stubs / "sudo").write_text(f'#!/bin/sh\necho "$@" > "{calls}"\n')
+    (stubs / "sudo").chmod(0o755)
+    _as_uid(stubs, 1000)
+    (tmp_path / ".local" / "bin").mkdir(parents=True)
+    (tmp_path / ".local" / "bin" / "holm").write_text("the 0.1.x binary")
+    script = Path(__file__).resolve().parents[2] / "scripts" / "install.sh"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "STEERHOLM_"))}
+    env.update(HOME=str(tmp_path), PATH=f"{stubs}:{env['PATH']}")
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls.read_text().split() == ["env", "STEERHOLM_UPDATE=1", "bash", str(script)]
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux's system install")

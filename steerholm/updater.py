@@ -50,15 +50,19 @@ def _version_key(version: str) -> tuple:
     Without that, `0.2.0-rc.1` reads as 0.2.0.1 — newer than 0.2.0 — and a tester
     on the release candidate is never offered the release. Labels compare by
     name, which already orders alpha < beta < rc (and a < b < rc).
+
+    A build from main, `<release>+dev` (RELEASING.md), sorts just after that
+    release: not offered it again, and not taken back to it.
     """
     match = _VERSION.match(version.strip())
+    built = 1 if "+" in version else 0
     if not match:
-        return ((0,), 1, "", 0)
+        return ((0,), 1, "", 0, built)
     release = tuple(int(part) for part in match.group(1).split("."))
     label, number = match.group(2), match.group(3)
     if label is None:
-        return (release, 1, "", 0)  # a final release outranks any pre-release of it
-    return (release, 0, label.lower(), int(number or 0))
+        return (release, 1, "", 0, built)  # a final release outranks any pre-release of it
+    return (release, 0, label.lower(), int(number or 0), built)
 
 
 def is_newer(candidate: str, current: str) -> bool:
@@ -330,13 +334,15 @@ def run_installer(installer_path: Path, system: Optional[str] = None, version: O
     else:
         raise UpdateError(f"Unsupported platform: {system}")
 
-    extra = {}
+    # The installer refuses to run over an installed Steerholm unless `holm
+    # update` runs it: that is the only way an installed one is updated.
+    extra = {"STEERHOLM_UPDATE": "1"}
     if version:
         extra["STEERHOLM_VERSION"] = version
     if archive:
         # Install this archive, checked by `holm`: the installer then downloads nothing.
         extra["STEERHOLM_LOCAL_ARCHIVE"] = str(archive)
-    env = child_env(extra or None)
+    env = child_env(extra)
 
     try:
         subprocess.run(command, check=True, env=env)

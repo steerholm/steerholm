@@ -27,6 +27,7 @@ if [ "$OSNAME" = Linux ]; then
   }
   owner_and_mode() { sudo stat -c '%U %a' "$1"; }
   inode() { stat -c %i "$1"; }
+  daemon_pid() { systemctl show -p MainPID --value steerholm; }
   is_member() { local g; g="$(getent group steerholm)" && grep -qw "$USER" <<<"$g"; }
   group_exists() { getent group steerholm >/dev/null; }
   # As this person with the steerholm group, which a new sign-in would give them.
@@ -52,6 +53,11 @@ else
   }
   owner_and_mode() { sudo stat -f '%Su %Lp' "$1"; }
   inode() { stat -f %i "$1"; }
+  daemon_pid() {
+    local shown
+    shown="$(sudo launchctl print system/dev.steerholm.daemon 2>/dev/null)" || return 0
+    awk '$1 == "pid" { print $3; exit }' <<<"$shown"
+  }
   is_member() { dseditgroup -o checkmember -m "$USER" steerholm >/dev/null; }
   group_exists() { dscl . -read /Groups/steerholm >/dev/null 2>&1; }
   # macOS resolves group membership as it is used: no new sign-in needed.
@@ -197,9 +203,28 @@ if [ "$OSNAME" = macOS ]; then
   daemon_up; check "holm start brings it back" Service test $? = 0 || diagnose
 fi
 
-# ── Update over the running daemon ───────────────────────────────────
-ino_before="$(inode "$REAL")"
+# ── Another version by hand: refused, nothing touched ────────────────
+# A real older release, as someone going back by hand would ask for (this
+# build is <release>+dev): changing versions is holm update's, and it never
+# goes back.
+ino_before="$(inode "$REAL")"; pid_before="$(daemon_pid)"
+check "the daemon's process is known" Reinstall test -n "$pid_before"
+rc=0; said="$(STEERHOLM_VERSION=v0.1.2 bash scripts/install.sh 2>&1)" || rc=$?
+echo "$said"
+check "another version is refused" Reinstall test "$rc" != 0
+check "it says to use holm update" Reinstall contains "$said" "use the holm update command"
+check "the binary is untouched" Reinstall test "$ino_before" = "$(inode "$REAL")"
+check "the daemon was not restarted" Reinstall test "$pid_before" = "$(daemon_pid)"
+
+# ── An archive by hand: installs again ───────────────────────────────
 STEERHOLM_LOCAL_ARCHIVE="$ARCHIVE" bash scripts/install.sh
+check "an archive by hand installs again" Reinstall test $? = 0
+daemon_up; check "the daemon is back" Reinstall test $? = 0 || diagnose
+check "state kept" Reinstall contains "$(as_member "'$BIN' list servers")" smoke
+
+# ── Update over the running daemon, as holm update runs the installer ─
+ino_before="$(inode "$REAL")"
+STEERHOLM_LOCAL_ARCHIVE="$ARCHIVE" STEERHOLM_UPDATE=1 bash scripts/install.sh
 check "update succeeds" Update test $? = 0
 check "binary replaced atomically" Update test "$ino_before" != "$(inode "$REAL")"
 daemon_up; check "daemon back after update" Update test $? = 0 || diagnose

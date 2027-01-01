@@ -11,7 +11,7 @@ from . import __version__, admin
 from .childenv import child_env
 from .files import write_atomic
 from .models import ServerType
-from .updater import UpdateError, find_release, run_update_installer
+from .updater import UpdateError, find_release, is_newer, run_update_installer
 
 app = typer.Typer(
     help="Steerholm — an action plane for your agents, a control plane for you.",
@@ -234,7 +234,7 @@ def update(
     ctx: typer.Context,
     tag: Optional[str] = typer.Option(None, help="Release tag to install (default: latest)"),
     check: bool = typer.Option(False, "--check", help="Check for updates without installing"),
-    force: bool = typer.Option(False, "--force", help="Reinstall the selected version even if it is not newer"),
+    force: bool = typer.Option(False, "--force", help="Reinstall the latest release even if it is already installed"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Install without confirmation"),
 ):
     """Update Steerholm from a GitHub release (latest by default)."""
@@ -255,11 +255,19 @@ def update(
             console.print(f"[green]Steerholm is up to date:[/green] {__version__}")
         return
 
-    # An explicit --tag is a request to install that exact version (a downgrade or
-    # reinstall), so only short-circuit "up to date" when no tag was named.
+    # An explicit --tag is a request to install that exact version (a reinstall),
+    # so only short-circuit "up to date" when no tag was named. The latest can
+    # be older than a pre-release that is installed.
     if not info.update_available and not force and tag is None:
         console.print(f"[green]Steerholm is already up to date:[/green] {__version__}")
         return
+
+    # Steerholm never goes back to an older version: its stored data may
+    # already be in a newer format that the older one cannot read.
+    if is_newer(__version__, info.tag):
+        console.print(f"[bold red]Error:[/bold red] {escape(info.tag)} is older than the installed "
+                      f"{__version__}, and Steerholm does not go back to an older version.")
+        raise typer.Exit(code=1)
 
     if not yes:
         typer.confirm(f"Install Steerholm {info.tag}?", abort=True)

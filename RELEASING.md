@@ -280,8 +280,10 @@ new keys file instead.
      https://releases.steerholm.ai/download/<the latest tag>/checksums.txt
    ```
 
-2. Add the version's section to CHANGELOG.md, then tag and push. A suffixed
-   tag (`vX.Y.Z-rc.1`) is a pre-release.
+2. Set `__version__` in `steerholm/__init__.py` to the version (`X.Y.Z`, or
+   `X.Y.Z-rc.1` for a pre-release), add its section to CHANGELOG.md, commit,
+   then tag that commit and push. The Release workflow stops, before asking
+   for approval, if the tag is not `v` followed by that version.
 
    ```bash
    git tag vX.Y.Z && git push origin vX.Y.Z
@@ -294,6 +296,9 @@ new keys file instead.
    signature's trusted comment is not the release's.
 4. Check the published release by hand, as
    `docs/reference/release-signatures.mdx` describes.
+5. Set `__version__` to the version just released followed by `+dev`
+   (`X.Y.Z+dev`, or `X.Y.Z-rc.1+dev` after a pre-release) and commit, so no
+   build from main reports a released version.
 
 ## Changing keys
 

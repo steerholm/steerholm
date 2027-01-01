@@ -91,10 +91,14 @@ if [ "$(id -u)" != 0 ]; then
     if [ -n "$OLD_UPDATER_ARCHIVE" ] && [ "$OLD_UPDATER_ARCHIVE" -ef "${INSTALL_DIR}/holm" ]; then
         OLD_UPDATER="$PPID"
     fi
+    # A 0.1.x per-user install to move: the system install, which someone else
+    # on the machine may have made, is updated along with the move.
+    if [ -e "${INSTALL_DIR}/holm" ]; then STEERHOLM_UPDATE=1; fi
     rc=0
     sudo env ${STEERHOLM_LOCAL_ARCHIVE:+STEERHOLM_LOCAL_ARCHIVE="$STEERHOLM_LOCAL_ARCHIVE"} \
         ${STEERHOLM_VERSION:+STEERHOLM_VERSION="$STEERHOLM_VERSION"} \
         ${STEERHOLM_NO_SERVICE:+STEERHOLM_NO_SERVICE="$STEERHOLM_NO_SERVICE"} \
+        ${STEERHOLM_UPDATE:+STEERHOLM_UPDATE="$STEERHOLM_UPDATE"} \
         bash "$0" || rc=$?
     if [ -n "$OLD_UPDATER" ]; then
         end_old_updater "$rc"
@@ -141,6 +145,19 @@ else
     fi
     if [ -z "$LATEST" ]; then
         error "Could not determine the latest release."
+    fi
+
+    # An installed Steerholm is updated by `holm update` (which sets
+    # STEERHOLM_UPDATE for the installer it runs, with the archive it checked),
+    # and never goes back to an older version. Run again for the installed
+    # version, this script finishes or repairs the install; an installed one
+    # whose version can't be read is repaired. 0.1.x's per-user install is not
+    # one: this script moves it to the system install.
+    if [ -e "$SYSTEM_BIN" ] && [ -z "${STEERHOLM_UPDATE:-}" ]; then
+        INSTALLED=$("$SYSTEM_BIN" version 2>/dev/null) || INSTALLED=""
+        if [ -n "$INSTALLED" ] && [ "$INSTALLED" != "${LATEST#v}" ]; then
+            error "Steerholm is already installed with version ${INSTALLED}. If you want to update it use the holm update command."
+        fi
     fi
 
     info "Downloading ${LATEST}..."

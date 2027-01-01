@@ -94,6 +94,15 @@ def test_run_installer_passes_version_env():
     assert captured["command"][0] == "bash"
 
 
+def test_the_installer_is_told_holm_update_runs_it():
+    # Without it, the installer refuses to run over an installed Steerholm.
+    captured = {}
+    with patch("steerholm.updater.subprocess.run", side_effect=lambda command, check, env: captured.update(env=env)), \
+         patch("pathlib.Path.chmod"):
+        run_installer(Path("/tmp/install.sh"), system="Linux")
+    assert captured["env"]["STEERHOLM_UPDATE"] == "1"
+
+
 def test_run_installer_gives_the_installer_the_users_environment(monkeypatch):
     # Not the frozen binary's: its bundled OpenSSL made the installer's curl
     # fail on Ubuntu 26.04.
@@ -167,6 +176,16 @@ def test_a_prerelease_sorts_before_its_release():
     assert _u.is_newer("v0.2.0-rc.1", "0.2.0-beta.3") is True
     assert _u.is_newer("v0.2.0-rc.1", "0.1.5") is True
     assert _u.is_newer("v0.2.0beta", "0.1.5") is True
+
+
+def test_a_build_from_main_sorts_just_after_its_release():
+    # `<release>+dev`: the release is neither offered to it nor put over it.
+    assert _u.is_newer("0.1.2+dev", "v0.1.2") is True
+    assert _u.is_newer("v0.1.2", "0.1.2+dev") is False
+    assert _u.is_newer("v0.1.3", "0.1.2+dev") is True
+    assert _u.is_newer("v0.2.0-rc.1", "0.1.2+dev") is True
+    assert _u.is_newer("v0.2.0", "0.2.0-rc.1+dev") is True
+    assert _u.is_newer("0.2.0-rc.1+dev", "v0.2.0-rc.1") is True
 
 
 def test_installer_asset_name_unsupported():
