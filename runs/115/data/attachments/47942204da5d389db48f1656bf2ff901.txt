@@ -1,0 +1,13 @@
+ERROR    steerholm:winpipe.py:234 A connection on \\.\pipe\steerholm-test-aae3eadbbe5e45bdb5e2f78b9fa608a0 failed
+Traceback (most recent call last):
+  File "D:\a\steerholm\steerholm\steerholm\winpipe.py", line 232, in _serve
+    self._handler(handle)
+  File "D:\a\steerholm\steerholm\steerholm\admin.py", line 340, in <lambda>
+    lambda handle: self._pipe_connection(handle, loop)).start()
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\a\steerholm\steerholm\steerholm\admin.py", line 406, in _pipe_connection
+    asyncio.run_coroutine_threadsafe(_awaited(answers.aclose()), loop).result()
+  File "C:\hostedtoolcache\windows\Python\3.12.10\x64\Lib\concurrent\futures\_base.py", line 454, in result
+    raise CancelledError()
+concurrent.futures._base.CancelledError
+INFO     steerholm:gateway.py:510 Routing tool 'read_file' to server 'srv'
