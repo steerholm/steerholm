@@ -36,6 +36,10 @@ user. Installing or updating moves a per-user install into it: see
   its connections to remote servers.
 - The daemon trusts the OS's certificate store, so a root certificate a
   company or an antivirus installed is trusted with nothing to set.
+- GitHub build provenance for each release file, signed by Sigstore: check
+  where a file was built with `gh attestation verify`, as
+  [Release signatures](https://docs.steerholm.ai/reference/release-signatures)
+  shows. `holm` does not use it.
 - A [Security model](https://docs.steerholm.ai/concepts/security-model) page,
   and `SECURITY.md` for reporting vulnerabilities.
 - Releases are signed: each release's `checksums.txt` carries a minisign

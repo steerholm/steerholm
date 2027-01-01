@@ -43,11 +43,19 @@ jobs:
     # The signing keys are this environment's secrets: release tags only, and
     # the owner approves each run (RELEASING.md).
     environment: release
+    # Its actions are pinned by commit: this job holds the signing keys and can
+    # sign provenance.
+    permissions:
+      contents: write
+      # The attestation: a Sigstore certificate for this run (id-token), kept
+      # by GitHub (attestations).
+      id-token: write
+      attestations: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           merge-multiple: true
 
@@ -125,6 +133,15 @@ jobs:
           fi
           cp steerholm/keys/keys.* .
 
+      # Build provenance for each file checksums.txt names: signed by Sigstore
+      # for this run, at this tag, so anyone can check with `gh attestation
+      # verify` that release.yml built a file from the release's tag
+      # (docs/reference/release-signatures.mdx). holm does not use it. After
+      # the signing, so a release that fails to sign leaves no provenance.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: checksums.txt
+
       - name: Prepare release notes
         id: notes
         shell: bash
@@ -148,7 +165,7 @@ jobs:
           cat .github/release-footer.md >> notes.md
           echo "generate=$gen" >> "$GITHUB_OUTPUT"
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body_path: notes.md
           # A tag with a suffix (v0.2.0-rc.1) is a pre-release: GitHub leaves it out

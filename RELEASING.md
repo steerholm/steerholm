@@ -293,7 +293,8 @@ new keys file instead.
    page that it is for your tag and your tagged commit. The job checks that
    each keys file is signed by the one before, signs `checksums.txt` with the
    main keys, and fails if a secret is not the newest keys file's main key or a
-   signature's trusted comment is not the release's.
+   signature's trusted comment is not the release's. It then attests each file
+   `checksums.txt` names (GitHub build provenance) and publishes the release.
 4. Check the published release by hand, as
    `docs/reference/release-signatures.mdx` describes.
 5. Set `__version__` to the version just released followed by `+dev`
