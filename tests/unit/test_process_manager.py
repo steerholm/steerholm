@@ -235,3 +235,28 @@ async def test_serverprocess_call_tool_with_session():
     proc.session.call_tool = _AM(return_value="RES")
     assert await proc.call_tool("t", {"a": 1}) == "RES"
     proc.session.call_tool.assert_awaited_once_with("t", {"a": 1})
+
+
+# ─── How a server's command is split ───────────────────────────────
+
+@_pytest.mark.skipif(os.name != "nt", reason="Windows rules")
+def test_a_command_keeps_its_windows_paths():
+    import subprocess
+    command = r'C:\tools\server.exe --root "C:\my data" --dir C:\data' + "\\"
+    parts = _pm.split_command(command)
+    assert parts == [r"C:\tools\server.exe", "--root", r"C:\my data", "--dir", "C:\\data\\"]
+    # The Windows spawner rebuilds the command line with list2cmdline: the
+    # split must come back from it unchanged.
+    assert _pm.split_command(subprocess.list2cmdline(parts)) == parts
+    assert _pm.split_command("  " + command) == parts
+
+
+@_pytest.mark.skipif(os.name == "nt", reason="POSIX rules")
+def test_a_command_is_split_as_a_posix_shell_does():
+    assert _pm.split_command("uvx mcp-server-git --repository '/srv/my app'") == [
+        "uvx", "mcp-server-git", "--repository", "/srv/my app"]
+
+
+@_pytest.mark.parametrize("command", ["", "   "])
+def test_an_empty_command_splits_to_nothing(command):
+    assert _pm.split_command(command) == []

@@ -136,6 +136,12 @@ user. Installing or updating moves a per-user install into it: see
 
 ### Fixed
 
+- On Windows, a server's `--command` lost its backslashes: it was split as a
+  POSIX shell splits words, so `C:\tools\server.exe` became
+  `C:toolsserver.exe` and the server did not start. It is now split as Windows
+  programs split their arguments, where only double quotes group words. A
+  server whose command grouped words with single quotes needs its command
+  given again with double quotes, with `holm modify server <name> --command`.
 - Grants on a tool are additive, as documented: a call is allowed when any of
   the agent's grants on that server that match the tool accepts its arguments.
   Before, only the first matching grant was checked, so a later, wider grant

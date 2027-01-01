@@ -23,6 +23,33 @@ logger = logging.getLogger("steerholm")
 CONNECT_TIMEOUT = 120  # seconds
 
 
+def split_command(command: str) -> List[str]:
+    """Split a server's command as its OS does: on Windows by Windows' own rules
+    (backslashes kept, only double quotes group words), which the Windows
+    spawner's list2cmdline reverses; elsewhere as a POSIX shell does."""
+    if os.name != "nt":
+        return shlex.split(command)
+    # An unquoted program name ends at the first space, so a leading space
+    # would make it empty; an empty command would name the running program.
+    command = command.lstrip(" \t")
+    if not command:
+        return []
+    import ctypes
+    from ctypes import wintypes
+    shell32, kernel32 = ctypes.windll.shell32, ctypes.windll.kernel32
+    shell32.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+    count = ctypes.c_int()
+    argv = shell32.CommandLineToArgvW(command, ctypes.byref(count))
+    if not argv:
+        raise ctypes.WinError()
+    try:
+        return [argv[i] for i in range(count.value)]
+    finally:
+        kernel32.LocalFree(ctypes.cast(argv, wintypes.HLOCAL))
+
+
 @dataclass
 class ServerHealth:
     state: str
@@ -90,7 +117,7 @@ class ServerProcess:
                 async with streamable_http_client(self.server_config.url) as (read, write, _):
                     await self._serve_session(read, write)
             else:
-                parts = shlex.split(self.server_config.command)
+                parts = split_command(self.server_config.command)
                 if not parts:
                     raise ValueError(
                         f"Invalid empty command for {self.server_config.name}"

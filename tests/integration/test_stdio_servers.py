@@ -29,7 +29,7 @@ def _mine(**fields) -> "Server":
 
 
 def _command(*args) -> str:
-    # Forward slashes survive the posix shlex.split ServerProcess uses, on every OS.
+    # Forward slashes work in a command on every OS.
     return " ".join([Path(sys.executable).as_posix(), *args])
 
 

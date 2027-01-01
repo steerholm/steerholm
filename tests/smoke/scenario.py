@@ -165,7 +165,7 @@ def write_allure(checks: Checks, alluredir: str, name: str,
 
 
 def downstream_command() -> str:
-    # Forward-slash paths survive Steerholm's posix shlex.split on every OS.
+    # Forward-slash paths work in a command on every OS.
     return f"{Path(sys.executable).as_posix()} {DOWNSTREAM.as_posix()}"
 
 
