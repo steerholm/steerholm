@@ -26,7 +26,7 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: "The release self-update tests (the release workflow passes its tag; default: the newest)"
+        description: "The release self-update tests (the release workflow passes its tag; default: the last one published, pre-releases included)"
         type: string
         default: ""
 
@@ -424,9 +424,10 @@ jobs:
       # gets it. The checkout's installer belongs to the unreleased build.
       #
       # The tags come from an authenticated lookup and are pinned, so the
-      # published 0.1.x Unix installer (it asks the GitHub API) makes no API
-      # call of its own: unauthenticated calls from shared runner addresses are
-      # rate-limited (HTTP 403).
+      # published 0.1.x Unix installer makes no GitHub API call of its own.
+      # 0.1.x's updater and Windows installer still ask the API without a
+      # token, and shared runner addresses are rate-limited (HTTP 403): re-run
+      # a leg that fails so. From 0.2.0 nothing here asks the API.
       - name: Resolve the release under test and the latest release below it
         id: latest
         shell: bash
@@ -457,8 +458,9 @@ jobs:
       # Up to 0.1.x a release installed per user, without its service here (it
       # needs a login session); from 0.2.0 it is a system install, with its
       # services.
-      - name: Install the previous release, then update to the newest (Unix)
+      - name: Install the previous release, then update to the release under test (Unix)
         if: runner.os != 'Windows'
+        shell: bash
         env:
           TAG: ${{ steps.latest.outputs.tag }}
           USE_TAG: ${{ steps.latest.outputs.use_tag }}
@@ -473,7 +475,7 @@ jobs:
               curl -fsSL "$script" | sudo env STEERHOLM_VERSION="$PREVIOUS" bash
               BIN=/usr/local/bin/holm ;;
           esac
-          [ "$("$BIN" version)" = "${PREVIOUS#v}" ]
+          [ "$("$BIN" version)" = "${PREVIOUS#v}" ] || { echo "Installed $("$BIN" version), expected ${PREVIOUS#v}"; exit 1; }
           args=()
           [ "$USE_TAG" = true ] && args=(--tag "$TAG")
           "$BIN" update --check "${args[@]}"
@@ -491,10 +493,11 @@ jobs:
           }
           updated
           # The signed route over a system install: the new holm checks the
-          # release's signatures and installs it again.
+          # release's signatures and installs it again (its exit code is the
+          # check; the restart was shown by the update above).
           "$NEW" update --reinstall --yes
           updated
-      - name: Install the previous release, then update to the newest (Windows)
+      - name: Install the previous release, then update to the release under test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -537,6 +540,7 @@ jobs:
           }
           Assert-Updated
           # The signed route over a system install: the new holm checks the
-          # release's signatures and installs it again.
+          # release's signatures and installs it again (its exit code is the
+          # check; the restart was shown by the update above).
           & $new update --reinstall --yes
           Assert-Updated
