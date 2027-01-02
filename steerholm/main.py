@@ -1070,13 +1070,13 @@ def grant(
         None, help="Argument policy: 'arg=pattern' (glob) or 'arg=re:pattern' (regex); repeat for more"
     ),
 ):
-    """
+    r"""
     Grant an agent access to a server's tools.
 
     Examples:
       holm grant my-agent filesystem
       holm grant my-agent filesystem --tool "read_*" --args "path=/home/user/**"
-      holm grant my-agent db --tool "query" --args "sql=re:^SELECT.*" --args "db=production"
+      holm grant my-agent db --tool "get_object_details" --args "schema_name=public" --args "object_name=re:^(orders|customers)\Z"
     """
     _ask_daemon("grant", agent=agent, server=server, tool=tool, args=list(args or []))
     console.print(f"[bold green]Granted[/bold green] '{escape(agent)}' access to '{escape(server)}' tool '{escape(tool)}'.")
