@@ -6,11 +6,28 @@ description: Fixes for the common first-run and day-to-day issues.
 Find your problem by when it happens. Start with the commands that tell you the
 most:
 
+Is the daemon running?
+
 ```bash
-holm status                 # is the daemon running?
-holm show server <name>     # is the server running, and what tools does it expose?
-holm show agent <name>      # what is this agent actually allowed to do?
-holm log --status denied    # what did an agent try that was refused, and why?
+holm status
+```
+
+Is the server running, and what tools does it expose?
+
+```bash
+holm show server <name>
+```
+
+What is this agent actually allowed to do?
+
+```bash
+holm show agent <name>
+```
+
+What did an agent try that was refused, and why?
+
+```bash
+holm log --status denied
 ```
 
 The daemon's log is where to look when it doesn't start: see
@@ -21,10 +38,16 @@ The daemon's log is where to look when it doesn't start: see
 ### The daemon isn't running
 
 Commands that read or change servers, agents, grants or the log go through the
-daemon, so with it stopped they say `The daemon is not running.` Start it:
+daemon, so with it stopped they say `The daemon is not running.` Start it (it
+asks for an administrator):
 
 ```bash
-holm start      # asks for an administrator
+holm start
+```
+
+Then check that it's running:
+
+```bash
 holm status
 ```
 
@@ -36,8 +59,12 @@ not anyone is signed in (even when you reach the machine only over SSH), and
 restarts if it crashes.
 
 With `STEERHOLM_CONFIG_DIR` set, the message is `No daemon is serving <folder>`
-instead: start that daemon with `holm serve` (see [A daemon of your
-own](/reference/configuration#a-daemon-of-your-own)).
+instead. Start that daemon, with the variable set for it and a port of its own
+(see [A daemon of your own](/reference/configuration#a-daemon-of-your-own)):
+
+```bash
+STEERHOLM_CONFIG_DIR=<folder> holm serve --port <port>
+```
 
 ### "Only members of the steerholm group can use Steerholm"
 
@@ -60,17 +87,54 @@ uses `127.0.0.1:4767`. What holds it:
 - **A per-user daemon left from Steerholm 0.1.2 or earlier:** see [Another person
   on the machine had a per-user
   install](#another-person-on-the-machine-had-a-per-user-install).
-- **For a daemon of your own:** pick another port with `holm serve --port <port>`,
-  and point the agent at it.
+- **For a daemon of your own:** pick another port, and point the agent at it:
+
+  ```bash
+  STEERHOLM_CONFIG_DIR=<folder> holm serve --port <port>
+  ```
 
 If it says `Another Steerholm daemon is already running for this account` (`on
 this machine` on Windows), the daemon is already up: use it, or stop it first.
 Stop a daemon of your own with Ctrl-C in its terminal. On Windows it may be the
-system install's daemon: stop that with `holm stop`, with `STEERHOLM_CONFIG_DIR`
-unset. A different `--port` does not help here: the CLI reaches the daemon over
-a channel of its own, not the port.
+system install's daemon. To stop that, first unset `STEERHOLM_CONFIG_DIR` in
+your terminal:
+
+```powershell
+Remove-Item Env:STEERHOLM_CONFIG_DIR
+```
+
+Then stop it:
+
+```powershell
+holm stop
+```
+
+A different `--port` does not help here: the CLI reaches the daemon over a
+channel of its own, not the port.
 
 ## Connecting an agent
+
+### My agent can't connect
+
+The agent reports that it can't reach Steerholm or shows it as failed. Check, in
+order:
+
+1. The daemon is running:
+
+   ```bash
+   holm status
+   ```
+
+2. The agent's URL is exactly `http://127.0.0.1:4767/mcp`, or the port you gave a
+   daemon of your own.
+3. The agent runs on the machine Steerholm runs on, and not in a container:
+   inside one, `127.0.0.1` is the container itself.
+4. The entry has the shape that agent expects: Claude Code, for example, skips a
+   `url` entry without `"type": "http"`. See
+   [Add an agent](/guides/add-an-agent) for each agent.
+
+If the agent reports `401 Unauthorized`, the key is the problem: see
+[401 Unauthorized](#401-unauthorized).
 
 ### My agent connects but sees no tools
 
@@ -79,24 +143,47 @@ This is the most common first-run issue. Work through it in order:
 <Steps>
   <Step title="Check the agent has grants">
     A brand-new agent is default-deny — it sees nothing until you grant it.
-    Run `holm show agent <name>`; if it says **none granted**, add access
-    with `holm grant <agent> <server>`.
+    See what it has:
+
+    ```bash
+    holm show agent <name>
+    ```
+
+    If it says **none granted**, add access
+    ([Grant access](/guides/grant-access) shows how to grant less):
+
+    ```bash
+    holm grant <agent> <server>
+    ```
   </Step>
   <Step title="Check the server is running">
-    Run `holm show server <name>`. **starting** means it is still coming up —
-    give it a moment, longer the first time an `npx` or `uvx` server downloads
-    its package. If the command says the daemon is not running, start it with
-    `holm start`; it then starts every server it has. **stopped** means the
-    daemon is running but the server isn't: the daemon starts it again within
-    30 seconds, and its [log](/reference/configuration#logs) says why it
-    stopped.
+    See its state:
+
+    ```bash
+    holm show server <name>
+    ```
+
+    **starting** means it is still coming up — give it a moment, longer the
+    first time an `npx` or `uvx` server downloads its package. **stopped** means
+    the daemon is running but the server isn't: the daemon starts it again
+    within 30 seconds, and its [log](/reference/configuration#logs) says why it
+    stopped. If the command says the daemon is not running, start it; it then
+    starts every server it has:
+
+    ```bash
+    holm start
+    ```
   </Step>
   <Step title="Check the server didn't fail to start">
     If `holm show server <name>` reports **failed**, it prints the error —
     usually a bad `--command` (wrong path, missing `npx`, etc.). Fix it in
     place, which keeps the server's grants:
-    `holm modify server <name> --command "..."`. Removing and re-adding it
-    would create a new server with no grants.
+
+    ```bash
+    holm modify server <name> --command "..."
+    ```
+
+    Removing and re-adding it would create a new server with no grants.
   </Step>
   <Step title="Reconnect the agent">
     Some agents only fetch the tool list when they first connect. If you granted
@@ -112,7 +199,11 @@ The access key is missing, malformed, or not valid.
 - Use the **full** access key (`steer_sk_...`), not the truncated prefix shown
   by `holm show agent`. The full key is only printed once, by
   `holm add agent` / `holm rotate agent` — if you lost it, rotate to get a
-  new one: `holm rotate agent <name>`.
+  new one:
+
+  ```bash
+  holm rotate agent <name>
+  ```
 - If you **rotated** the key, the old one stops working immediately — update the
   agent's config with the new key.
 - If you **removed and re-created** the agent, its old key is dead even if the
@@ -120,46 +211,88 @@ The access key is missing, malformed, or not valid.
 - If you upgraded from a version that kept key hashes in the OS keyring and the
   keyring could not be read at the time, the agent has no hash to check against
   and the daemon's [log](/reference/configuration#logs) says so. Issue a fresh key
-  with `holm rotate agent <name>` and update the agent with it — the upgrade has
-  already run, so it will not look in the keyring again.
+  and update the agent with it — the upgrade has already run, so it will not
+  look in the keyring again:
+
+  ```bash
+  holm rotate agent <name>
+  ```
 
 ## Tool calls
 
-### A tool call is denied (AUTHORIZATION_DENIED)
+### A tool call is refused: "… is not allowed" or "… does not satisfy policy"
 
-The policy refused the call. The [audit log](/reference/audit-log) records why:
+The agent's policy refused the call. The message says which check failed:
+
+- `Tool 'X' on server 'Y' is not allowed.`: the agent has grants on that server,
+  but none for that tool. Grant it:
+
+  ```bash
+  holm grant <agent> <server> --tool <tool>
+  ```
+
+- `Argument 'a' value 'v' does not satisfy policy.`: the tool is granted, but an
+  argument constraint refused that value. See
+  [Argument constraints](/concepts/permissions#argument-constraints).
+- `Tool 'X' not found on any server this agent can use.`: none of the servers the
+  agent is granted has that tool. Usually the server isn't granted, or the name
+  is wrong.
+
+After a new grant, reconnect the agent so it lists its tools again.
+
+The [audit log](/reference/audit-log) records each refusal and its reason:
 
 ```bash
 holm log --status denied --agent <name>
 ```
 
-The **Reason** column names the failing check — the tool isn't granted, the
-server isn't granted, or an argument didn't satisfy its argument constraint (it
-prints the argument and the value). Fix it with a matching `holm grant`, then
-reconnect the agent so it lists its tools again.
+To watch refusals as they happen:
 
 ```bash
-holm log --follow --status denied    # watch refusals as they happen
+holm log --follow --status denied
 ```
 
-### A tool call says a server is not reachable (SERVER_UNAVAILABLE)
+### "MCP server '…' is not reachable"
 
 The resource's MCP server crashed or can't be reached, or one of the agent's
 granted servers with a grant matching the tool didn't answer and may be the one
-with it (see [Error
-codes](/reference/error-codes#server_unavailable)). Check `holm show server
-<name>` for a **failed** state and its error, then fix it with `holm modify
-server <name>` (removing and re-adding it would drop its grants). The daemon
-also retries failed servers periodically, so a transient failure may clear on
-its own. These show up in the audit log as `error` rather than `denied` (`holm
-log --status error`), which is how you tell "the server broke" from "policy
-refused it".
+with it (see [Error codes](/reference/error-codes#server_unavailable)). Check the server
+for a **failed** state and its error:
+
+```bash
+holm show server <name>
+```
+
+Fix it in place, which keeps its grants (removing and re-adding it would drop
+them). A stdio server:
+
+```bash
+holm modify server <name> --command "..."
+```
+
+A remote server:
+
+```bash
+holm modify server <name> --url "..."
+```
+
+The daemon also retries failed servers periodically, so a transient failure may
+clear on its own. These calls show up in the audit log as `error` rather than
+`denied`, which is how you tell "the server broke" from "policy refused it":
+
+```bash
+holm log --status error
+```
 
 ### "Server 'X' not found" when granting
 
 A grant records the server's immutable id, so the server has to be added before
-it can be granted. Usually this is a typo or a missing `holm add server` — check
-`holm list servers`, then grant.
+it can be granted. Usually this is a typo or a missing `holm add server`. Check
+the names, then grant:
+
+```bash
+holm list servers
+```
 
 ## Servers
 
@@ -182,7 +315,17 @@ holm modify server github --env "GITHUB_TOKEN=ghp_..."
 The daemon connects to remote (`--url`) servers itself, as a system service, so
 it doesn't see a proxy set in your shell or your OS's network settings. Set it in
 the daemon's [environment file](/reference/configuration#the-daemons-environment),
-then restart the daemon with `holm stop` and `holm start`.
+then stop the daemon:
+
+```bash
+holm stop
+```
+
+Then start it again:
+
+```bash
+holm start
+```
 
 ### "Steerholm cannot run servers as a Microsoft Entra ID account"
 
@@ -226,9 +369,19 @@ message, and agents can't connect.
 
 It is in the [state directory](/reference/configuration#directory-layout), which
 only the daemon's account and administrators can open. As an administrator, fix
-the file, or move it aside to start fresh, then restart the daemon with
-`holm stop` and `holm start` (see [config.json](/reference/configuration#configjson)
-for editing it by hand).
+the file, or move it aside to start fresh (see
+[config.json](/reference/configuration#configjson) for editing it by hand). Then
+stop the daemon:
+
+```bash
+holm stop
+```
+
+Then start it again:
+
+```bash
+holm start
+```
 
 ### Another person on the machine had a per-user install
 
@@ -239,28 +392,77 @@ earlier). Each of the others, signed in as themselves, removes their own daemon
 Steerholm](/getting-started/installation#who-can-use-steerholm)), adds their
 servers and agents again:
 
-<CodeGroup>
+<Tabs>
+  <Tab title="Linux">
+    Stop the daemon and turn it off:
 
-```bash Linux
-systemctl --user disable --now steerholm
-rm ~/.config/systemd/user/steerholm.service ~/.local/bin/holm
-```
+    ```bash
+    systemctl --user disable --now steerholm
+    ```
 
-```bash macOS
-launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/dev.steerholm.daemon.plist
-rm ~/Library/LaunchAgents/dev.steerholm.daemon.plist ~/.local/bin/holm
-```
+    Remove its service and `holm`:
 
-```powershell Windows
-schtasks /End /TN Steerholm; schtasks /Delete /TN Steerholm /F
-$bin = "$env:LOCALAPPDATA\steerholm\bin"
-Get-Process holmd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$bin\*" } | Stop-Process -Force
-Remove-Item -Recurse -Force $bin -ErrorAction SilentlyContinue
-$path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $bin }
-[Environment]::SetEnvironmentVariable('Path', ($path -join ';'), 'User')
-```
+    ```bash
+    rm ~/.config/systemd/user/steerholm.service ~/.local/bin/holm
+    ```
+  </Tab>
+  <Tab title="macOS">
+    Stop the daemon:
 
-</CodeGroup>
+    ```bash
+    launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/dev.steerholm.daemon.plist
+    ```
+
+    Remove its service and `holm`:
+
+    ```bash
+    rm ~/Library/LaunchAgents/dev.steerholm.daemon.plist ~/.local/bin/holm
+    ```
+  </Tab>
+  <Tab title="Windows">
+    In PowerShell, stop the task that runs the daemon:
+
+    ```powershell
+    schtasks /End /TN Steerholm
+    ```
+
+    Delete the task:
+
+    ```powershell
+    schtasks /Delete /TN Steerholm /F
+    ```
+
+    Set `$bin` to the install's folder:
+
+    ```powershell
+    $bin = "$env:LOCALAPPDATA\steerholm\bin"
+    ```
+
+    Stop the daemon if it is still running:
+
+    ```powershell
+    Get-Process holmd -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$bin\*" } | Stop-Process -Force
+    ```
+
+    Remove the folder:
+
+    ```powershell
+    Remove-Item -Recurse -Force $bin -ErrorAction SilentlyContinue
+    ```
+
+    Take the folder out of your `Path`:
+
+    ```powershell
+    $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -and $_.TrimEnd('\') -ne $bin }
+    ```
+
+    Then save it:
+
+    ```powershell
+    [Environment]::SetEnvironmentVariable('Path', ($path -join ';'), 'User')
+    ```
+  </Tab>
+</Tabs>
 
 ### Updating from 0.1.0 or 0.1.1 ends with "Terminated"
 

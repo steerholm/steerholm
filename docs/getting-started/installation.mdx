@@ -8,6 +8,13 @@ uninstalling. Steerholm installs once per machine, as the **system install**: th
 daemon runs as a system service under its own account and starts at boot, and you
 control it with the `holm` CLI.
 
+## Requirements
+
+- **Linux** on x64, with systemd
+- **macOS** on Apple silicon
+- **Windows** on x64
+- An administrator, to install
+
 ## Install
 
 <Steps>
@@ -43,6 +50,9 @@ control it with the `holm` CLI.
     [Troubleshooting](/guides/troubleshooting).
   </Step>
 </Steps>
+
+Next: the [Quickstart](/getting-started/quickstart) takes you from here to an
+agent that can only do what you allow.
 
 <Note>
   macOS is less tested than Linux and Windows. Our automated tests run on macOS,
@@ -146,26 +156,43 @@ holm update --reinstall
 
 The install script does the same when the installed version is the latest.
 
-Use `holm update --check` to see whether a newer version is available without installing, and `holm version` to print the installed version. See the [CLI reference](/reference/cli) for all options.
+To see whether a newer version is available, without installing it:
+
+```bash
+holm update --check
+```
+
+To print the installed version:
+
+```bash
+holm version
+```
+
+See the [CLI reference](/reference/cli) for all options.
 
 An update from 0.1.0 or 0.1.1 ends with `Terminated`: that is expected (see
 [Troubleshooting](/guides/troubleshooting#updating-from-010-or-011-ends-with-terminated)).
 
-### Moving from a per-user install
+<Note>
+  **Updating from 0.1.2 or earlier:** your servers, agents and grants move over,
+  and so do the keys kept in 0.1.2's own files. Afterwards:
 
-Skip this if you never installed Steerholm 0.1.2 or earlier.
+  - On Linux and Windows, sign out and back in once.
+  - Open a new terminal.
+  - If the update names agents whose key was in your OS keyring, issue each one
+    a new key, and put it in that agent's config:
 
-Installing or updating moves your per-user install into the system install:
-your old daemon is removed, your servers, agents, keys and grants move over
-(your servers keep running as you), and your old folder is kept as
-`.steerholm.imported` (`steerholm.imported` on Windows). The install prints what
-it moved, and names any agent whose key was in your OS keyring: the daemon's
-account cannot read it, so reissue those keys with `holm rotate agent <name>`.
+    ```bash
+    holm rotate agent <name>
+    ```
 
-Only the install of the person who runs it through `sudo` (or elevated) moves,
-and only into an empty system install; from a root shell, nothing moves. For
-anyone else on the machine with a per-user install, see
-[Troubleshooting](/guides/troubleshooting#another-person-on-the-machine-had-a-per-user-install).
+  - Once everything works, delete the old folder the update named, usually
+    `~/.steerholm.imported` (`%APPDATA%\steerholm.imported` on Windows). It
+    still holds your servers' environment values.
+
+  Anyone else on the machine with their own install of 0.1.2 or earlier: see
+  [Troubleshooting](/guides/troubleshooting#another-person-on-the-machine-had-a-per-user-install).
+</Note>
 
 ## Uninstall
 

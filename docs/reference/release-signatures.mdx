@@ -53,11 +53,21 @@ The current keys:
 ## Checking a release by hand
 
 With minisign 2, download `checksums.txt`, its signatures and the files you
-want from the release, then:
+want from the release, then check the Ed25519 signature:
 
 ```bash
 minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
+```
+
+The SLH-DSA signature:
+
+```bash
 minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig2 -P <main SLH-DSA key>
+```
+
+And the files you downloaded, against `checksums.txt`:
+
+```bash
 sha256sum --check --ignore-missing checksums.txt
 ```
 
@@ -99,10 +109,15 @@ Steerholm's release keys vouch for it.
 When a release carries a keys file newer than the one you trust,
 `keys.<n>.txt`, check it before trusting its keys. Download it and its
 signatures from the release; each signature is named by the rotation key that
-made it:
+made it. Set `R` to the release's downloads:
 
 ```bash
 R="https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>"
+```
+
+Then download the file and one rotation key's signatures:
+
+```bash
 curl -fsSL -O "$R/keys.<n>.txt" \
   -O "$R/keys.<n>.txt.<KEY ID>.minisig" -O "$R/keys.<n>.txt.<KEY ID>.minisig2"
 ```
@@ -110,10 +125,15 @@ curl -fsSL -O "$R/keys.<n>.txt" \
 Repeat the two signature downloads for each signing rotation key. At least 2
 must be by rotation keys of `keys.<n-1>.txt` (the file you trust), and at
 least 2 by rotation keys of `keys.<n>.txt` itself (a key in both counts for
-both). For each, with that rotation key:
+both). For each, check the Ed25519 signature with that rotation key:
 
 ```bash
 minisign -Vm keys.<n>.txt -x keys.<n>.txt.<KEY ID>.minisig -P <rotation Ed25519 key>
+```
+
+And the SLH-DSA one:
+
+```bash
 minisign -Vm keys.<n>.txt -x keys.<n>.txt.<KEY ID>.minisig2 -P <rotation SLH-DSA key>
 ```
 
@@ -127,37 +147,81 @@ The install script trusts its HTTPS download, like other install scripts: it
 comes from the same place as the release, so a check inside it would add
 nothing. To check a first install yourself, download the install script and
 the archive for your system from the release you want, with `checksums.txt`
-and its signature, check them, then run that script on that archive:
+and its signature, check them, then run that script on that archive. Set `R` to
+the release's downloads:
 
 ```bash
-TAG=<the release, e.g. v0.2.0>
-R="https://releases.steerholm.ai/download/$TAG"
+R="https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>"
+```
+
+Download the files:
+
+```bash
 curl -fsSL -O "$R/checksums.txt" -O "$R/checksums.txt.<KEY ID>.minisig" \
   -O "$R/install.sh" -O "$R/steerholm-linux-x64.tar.gz"
+```
+
+Check the signature of `checksums.txt`:
+
+```bash
 minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
-sha256sum --check --ignore-missing checksums.txt   # install.sh and the archive: both OK
-STEERHOLM_LOCAL_ARCHIVE="$PWD/steerholm-linux-x64.tar.gz" bash install.sh   # asks for sudo
+```
+
+Check the files against it; `install.sh` and the archive must both say `OK`:
+
+```bash
+sha256sum --check --ignore-missing checksums.txt
+```
+
+Then run the script on the archive (it asks for sudo):
+
+```bash
+STEERHOLM_LOCAL_ARCHIVE="$PWD/steerholm-linux-x64.tar.gz" bash install.sh
 ```
 
 On a Mac the archive is `steerholm-darwin-arm64.tar.gz`.
 
 On Windows, in PowerShell as an administrator, with minisign 2's
-`minisign.exe` on your `PATH`:
+`minisign.exe` on your `PATH`, set `$R` to the release's downloads:
 
 ```powershell
-$TAG = '<the release, e.g. v0.2.0>'
-$R = "https://releases.steerholm.ai/download/$TAG"
+$R = 'https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>'
+```
+
+Download the files:
+
+```powershell
 foreach ($f in 'checksums.txt', 'checksums.txt.<KEY ID>.minisig', 'install.ps1', 'steerholm-windows-x64.zip') {
     Invoke-WebRequest "$R/$f" -OutFile $f -UseBasicParsing
 }
+```
+
+Check the signature of `checksums.txt`:
+
+```powershell
 minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
-foreach ($f in 'install.ps1', 'steerholm-windows-x64.zip') {   # both must say OK
+```
+
+Check the files against it; both must say `OK`:
+
+```powershell
+foreach ($f in 'install.ps1', 'steerholm-windows-x64.zip') {
     $want = (Select-String -Path checksums.txt -Pattern " \*?$([regex]::Escape($f))$").Line.Split()[0]
     if ((Get-FileHash $f -Algorithm SHA256).Hash -eq $want) { "$f OK" } else { "$f FAILED" }
 }
+```
+
+Point the install script at the archive:
+
+```powershell
 $env:STEERHOLM_LOCAL_ARCHIVE = "$PWD\steerholm-windows-x64.zip"
+```
+
+Then run it:
+
+```powershell
 Get-Content .\install.ps1 -Raw | iex
 ```
 
-The last line runs the script you checked as the install command runs its
+That runs the script you checked as the install command runs its
 download, so PowerShell's script policy doesn't apply to it.

@@ -112,12 +112,12 @@ For the full mental model, see [One plane](/concepts/one-plane).
     </div>
 
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-      <span style={{ color: '#8f92cc', fontSize: '11px', letterSpacing: '1.3px' }}>GRANTS</span><span style={{ color: '#9db8ad', fontSize: '11.5px' }}>(reaches 2/3 available tools)</span>
+      <span style={{ color: '#8f92cc', fontSize: '11px', letterSpacing: '1.3px' }}>GRANTS</span><span style={{ color: '#9db8ad', fontSize: '11.5px' }}>(reaches 2/9 available tools)</span>
     </div>
 
     <div style={{ marginTop: '9px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '5px 2px', fontSize: '12.5px' }}><span style={{ color: '#34d399', fontWeight: 700, fontSize: '9px', background: 'rgba(52,211,153,0.14)', borderRadius: '4px', padding: '1px 6px' }}>R</span><span style={{ color: '#e9eafc' }}>{"query"}</span><span style={{ color: '#7fb0d8' }}>{"sql=re:^SELECT"}</span></div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '5px 2px', fontSize: '12.5px' }}><span style={{ color: '#f0b45a', fontWeight: 700, fontSize: '9px', background: 'rgba(240,180,90,0.14)', borderRadius: '4px', padding: '1px 6px' }}>W</span><span style={{ color: '#e9eafc' }}>{"execute"}</span><span style={{ color: '#7fb0d8' }}>{"sql=re:^INSERT"}</span></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '5px 2px', fontSize: '12.5px' }}><span style={{ color: '#34d399', fontWeight: 700, fontSize: '9px', background: 'rgba(52,211,153,0.14)', borderRadius: '4px', padding: '1px 6px' }}>R</span><span style={{ color: '#e9eafc' }}>{"list_objects"}</span><span style={{ color: '#7fb0d8' }}>{"schema_name=public"}</span></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '11px', padding: '5px 2px', fontSize: '12.5px' }}><span style={{ color: '#34d399', fontWeight: 700, fontSize: '9px', background: 'rgba(52,211,153,0.14)', borderRadius: '4px', padding: '1px 6px' }}>R</span><span style={{ color: '#e9eafc' }}>{"get_object_details"}</span><span style={{ color: '#7fb0d8' }}>{"schema_name=public"}</span></div>
     </div>
   </div>
 </div>
@@ -137,8 +137,8 @@ enforces them on itself, for itself only.
 Steerholm takes that decision out of the agent and puts it with you. Your agents
 work on one plane with your resources connected to it, and every action an agent
 takes there is checked against your rules before it reaches the resource, down
-to its arguments: "read the history but don't commit", or "only `SELECT` on this
-database".
+to its arguments: "read the history but don't commit", or "look at the tables in
+this database's `public` schema, but run no SQL".
 
 ## Agents, resources, and grants
 

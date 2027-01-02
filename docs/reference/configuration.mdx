@@ -71,7 +71,12 @@ CLI the same folder with `STEERHOLM_CONFIG_DIR`:
 
 ```bash
 STEERHOLM_CONFIG_DIR=/tmp/steerholm-test holm serve --port 4768
-STEERHOLM_CONFIG_DIR=/tmp/steerholm-test holm list servers   # in another terminal
+```
+
+Then, in another terminal:
+
+```bash
+STEERHOLM_CONFIG_DIR=/tmp/steerholm-test holm list servers
 ```
 
 While the variable is set, every `holm` command talks to that daemon, and the
@@ -101,8 +106,19 @@ NO_PROXY=localhost,127.0.0.1
 ```
 
 Only administrators can edit it (on macOS, the daemon's account can too: it
-owns the file and reads it itself). Restart the daemon afterwards (`holm stop`, then
-`holm start`). The daemon trusts your OS's certificate store, so a root
+owns the file and reads it itself). Afterwards, stop the daemon:
+
+```bash
+holm stop
+```
+
+Then start it again:
+
+```bash
+holm start
+```
+
+The daemon trusts your OS's certificate store, so a root
 certificate your company or antivirus installed is trusted with nothing to set.
 
 The file is for the daemon alone: a stdio server gets its own environment (see [A
@@ -211,8 +227,13 @@ else, and every `holm` command gives the reason (see
 | `owner` | `object` | The account that added it — `id` (`uid:<n>` on Linux and macOS, the SID on Windows) and `name`. A server runs as its owner; changing it keeps the owner |
 
 <Note>
-  Set `env` from the CLI: `holm add server <name> --command "..." --env KEY=VALUE`
-  (repeatable). It's stored here in `config.json`, and `holm show server` masks the
+  Set `env` from the CLI, with `--env` (repeatable):
+
+  ```bash
+  holm add server <name> --command "..." --env KEY=VALUE
+  ```
+
+  It's stored here in `config.json`, and `holm show server` masks the
   values so secrets don't print back.
   The rules for variable names are in [holm add
   server](/reference/cli#holm-add-server).
@@ -240,8 +261,14 @@ isolates one of them.
 | `max_age_days` | `number` | Delete log files older than this (`0` = no limit) |
 
 <Note>
-  Set these with `holm log set --max-files N --max-age-days N`; the daemon
-  applies them at once, without a restart. Segment size is fixed at 10 MB.
+  Set these with `holm log set`; the daemon applies them at once, without a
+  restart:
+
+  ```bash
+  holm log set --max-files N --max-age-days N
+  ```
+
+  Each file holds up to 10 MB.
 </Note>
 
 ## Upgrading stored data

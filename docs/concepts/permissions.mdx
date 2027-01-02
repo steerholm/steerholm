@@ -62,7 +62,7 @@ Argument constraints restrict the values of specific tool arguments. Two match t
 | Type | Syntax | Example |
 |------|--------|---------|
 | **Glob** (default) | `arg=pattern` | `repo_path=/home/user/**` |
-| **Regex** | `arg=re:pattern` | `sql=re:^SELECT\s.*` |
+| **Regex** | `arg=re:pattern` | `object_name=re:^orders_\d+\Z` |
 
 In a glob, `*` and `?` match within one path level and `**` matches across levels: `/home/user/*` allows `/home/user/a` but not `/home/user/a/b`. A value with a `..` segment never matches a glob unless the pattern contains `..` itself, so a path pattern cannot be walked out of. A glob pattern without wildcards is an exact match — `mode=readonly` matches only `"readonly"`.
 
@@ -75,6 +75,11 @@ it: `path=re:/srv/data` also allows `/srv/database` and
 (`$` also matches before a final newline). The `..` rule for globs doesn't apply
 to a regex.
 
+A constraint applies only when the call passes that argument: a call that leaves
+the argument out isn't checked against it, so a `--tool "*"` grant constrained
+on `path` still allows tools that take no `path`. To hold a tool to a value, constrain an
+argument the tool requires.
+
 `holm grant` refuses a pattern or regular expression that can't be used, such as
 `[z-a]`. One already in a policy, from an earlier version, matches nothing, and
 the daemon's [log](/reference/configuration#logs) names it.
@@ -82,17 +87,26 @@ the daemon's [log](/reference/configuration#logs) names it.
 ### CLI examples
 
 Each example assumes the server is already added — a grant records the server's
-id, so `holm add server` has to come first.
+id, so `holm add server` has to come first. `db` is a PostgreSQL server run by
+`postgres-mcp`, as in [Connect a resource](/guides/connect-a-resource); its
+`get_object_details` tool requires `schema_name` and `object_name`.
+
+Glob: allow git_log only for repos under /home/user/projects:
 
 ```bash
-# Glob: allow git_log only for repos under /home/user/projects
 holm grant my-agent git --tool "git_log" --args "repo_path=/home/user/projects/**"
+```
 
-# Regex: allow only SELECT queries on a database server
-holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*"
+Regex: allow get_object_details only on the orders and customers tables:
 
-# Multiple argument constraints on one tool
-holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*" --args "db=production"
+```bash
+holm grant my-agent db --tool "get_object_details" --args "object_name=re:^(orders|customers)\Z"
+```
+
+Multiple argument constraints on one tool: those two tables, in the public schema:
+
+```bash
+holm grant my-agent db --tool "get_object_details" --args "schema_name=public" --args "object_name=re:^(orders|customers)\Z"
 ```
 
 ## Grants and lifetime

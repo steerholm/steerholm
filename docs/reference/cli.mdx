@@ -53,17 +53,24 @@ cannot add servers at all, and any other system account or a Microsoft Entra ID
 account cannot add one with a command. What's available to a server is in
 [Connect a resource](/guides/connect-a-resource#whats-available-to-a-server).
 
+Stdio server:
+
 ```bash
-# Stdio server
 holm add server git \
   --command "uvx mcp-server-git"
+```
 
-# Stdio server with environment variables (e.g. a DB connection string)
+Stdio server with environment variables (e.g. a DB connection string):
+
+```bash
 holm add server db \
   --command "uvx postgres-mcp" \
   --env "DATABASE_URI=postgresql://user:pass@localhost/app"
+```
 
-# Remote server
+Remote server:
+
+```bash
 holm add server remote-api --url "http://localhost:8000/mcp"
 ```
 
@@ -88,14 +95,21 @@ what a stdio server gets from your account.
 Change a server without removing it. Only what you name changes: `--env` merges
 into the existing variables and `--unset` removes them.
 
+Point it at a different command:
+
 ```bash
-# Point it at a different command
 holm modify server git --command "uvx mcp-server-git --repository /srv/app"
+```
 
-# Add one variable, drop another
+Add one variable, drop another:
+
+```bash
 holm modify server db --env "DATABASE_URI=postgresql://..." --unset OLD_VAR
+```
 
-# Switch it to a remote server
+Switch it to a remote server:
+
+```bash
 holm modify server api --url "http://localhost:9000/mcp"
 ```
 
@@ -256,13 +270,13 @@ holm grant my-agent git --tool "git_log" --args "repo_path=/home/user/projects/*
 **Restrict by argument value (regex):**
 
 ```bash
-holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*"
+holm grant my-agent db --tool "get_object_details" --args "object_name=re:^(orders|customers)\Z"
 ```
 
 **Multiple argument constraints on one tool** — repeat `--args`:
 
 ```bash
-holm grant my-agent database --tool "query" --args "sql=re:^SELECT\s.*" --args "db=production"
+holm grant my-agent db --tool "get_object_details" --args "schema_name=public" --args "object_name=re:^(orders|customers)\Z"
 ```
 
 | Option | Default | Description |
@@ -285,11 +299,15 @@ that tool pattern, whatever its `--args`; without it, the agent's entire access 
 matches the exact pattern you granted (e.g. `git_diff*`), not a glob expansion of
 it — so revoke the same pattern you used in `grant`.
 
-```bash
-# Remove the grants on tool pattern git_log
-holm revoke my-agent git --tool "git_log"
+Remove the grants on tool pattern git_log:
 
-# Remove all access to the server
+```bash
+holm revoke my-agent git --tool "git_log"
+```
+
+Remove all access to the server:
+
+```bash
 holm revoke my-agent git
 ```
 
@@ -308,11 +326,28 @@ is stored.
 
 Show recorded decisions. Asks the running daemon, which reads the record.
 
+The 50 most recent calls:
+
 ```bash
-holm log                                    # the 50 most recent calls
-holm log --status denied                    # only what was refused
-holm log --server git --agent coding-agent  # one agent, on one server
-holm log --follow                           # watch calls as they happen
+holm log
+```
+
+Only what was refused:
+
+```bash
+holm log --status denied
+```
+
+One agent, on one server:
+
+```bash
+holm log --server git --agent coding-agent
+```
+
+Watch calls as they happen:
+
+```bash
+holm log --follow
 ```
 
 | Option | Default | Description |
@@ -356,10 +391,22 @@ Audit log
 Change how much history the log keeps. Both limits apply — a log file is removed
 once it is past the file count **or** older than the age limit.
 
+Keep a month of history:
+
 ```bash
-holm log set --max-age-days 30    # keep a month of history
-holm log set --max-files 20       # allow more history on disk
-holm log set --max-age-days 0     # no age limit (the file count still applies)
+holm log set --max-age-days 30
+```
+
+Allow more history on disk:
+
+```bash
+holm log set --max-files 20
+```
+
+No age limit (the file count still applies):
+
+```bash
+holm log set --max-age-days 0
 ```
 
 | Option | Default | Description |
@@ -441,9 +488,16 @@ already in use. Is another Steerholm instance running?`) or the admin channel
 this machine`). If the stored data cannot be upgraded or loaded,
 it keeps running and gives the reason to every `holm` command.
 
+On the default port:
+
 ```bash
 holm serve
-holm serve --host 0.0.0.0 --port 5000
+```
+
+On a port of its own:
+
+```bash
+holm serve --port 5000
 ```
 
 | Option | Default | Description |
@@ -484,12 +538,34 @@ while `STEERHOLM_CONFIG_DIR` is set; `--check` still works.
 It never installs a release older than the one installed, even with `--tag`:
 your stored data may already be in a newer format.
 
+Install the latest release:
+
 ```bash
-holm update               # install the latest release
-holm update --check       # report whether an update is available, without installing
-holm update --tag vX.Y.Z  # install a specific release tag
-holm update --reinstall   # reinstall the installed version, to repair it
-holm update --yes         # install without the confirmation prompt
+holm update
+```
+
+Report whether an update is available, without installing:
+
+```bash
+holm update --check
+```
+
+Install a specific release tag:
+
+```bash
+holm update --tag vX.Y.Z
+```
+
+Reinstall the installed version, to repair it:
+
+```bash
+holm update --reinstall
+```
+
+Install without the confirmation prompt:
+
+```bash
+holm update --yes
 ```
 
 | Option | Description |

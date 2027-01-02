@@ -21,8 +21,11 @@ holm add agent my-agent
 
 This prints an **access key** (`steer_sk_…`) once — save it now; it's the only time
 the full key is shown. `holm show agent my-agent` shows only the key prefix. Lost
-it? Issue a new one with `holm rotate agent my-agent` (the old key stops working
-immediately).
+it? Issue a new one (the old key stops working immediately):
+
+```bash
+holm rotate agent my-agent
+```
 
 ## 2. Point the agent at Steerholm
 
@@ -45,8 +48,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     ```
 
     To keep it with the project, use an `.mcp.json` at your project root
-    instead, with the key read from an environment variable so it stays out of
-    version control. Each person adds their own agent and sets their own key:
+    instead:
 
     ```json
     {
@@ -55,7 +57,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
           "type": "http",
           "url": "http://127.0.0.1:4767/mcp",
           "headers": {
-            "Authorization": "Bearer ${STEERHOLM_KEY}"
+            "Authorization": "Bearer steer_sk_..."
           }
         }
       }
@@ -80,7 +82,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
           "type": "http",
           "url": "http://127.0.0.1:4767/mcp",
           "headers": {
-            "Authorization": "Bearer ${STEERHOLM_KEY}"
+            "Authorization": "Bearer steer_sk_..."
           },
           "tools": ["*"]
         }
@@ -88,10 +90,8 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     }
     ```
 
-    VS Code reads the key from the `STEERHOLM_KEY` environment variable, which
-    keeps it out of the file. Select **Copilot** in the chat's **Session Target**
-    dropdown to use the tools. See the
-    [VS Code MCP configuration reference](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration).
+    Select **Copilot** in the chat's **Session Target** dropdown to use the
+    tools. See the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration).
   </Tab>
 
   <Tab title="Cursor">
@@ -111,9 +111,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     }
     ```
 
-    Cursor resolves `${env:VAR}` inside `headers`, so you can keep the key out of
-    the file with `"Authorization": "Bearer ${env:STEERHOLM_KEY}"`. See the
-    [MCP docs](https://docs.grok.com/build/agents-window/mcp) (Cursor is now
+    See the [MCP docs](https://docs.grok.com/build/agents-window/mcp) (Cursor is now
     Grok Build).
   </Tab>
 
@@ -132,7 +130,7 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
             "url": "http://127.0.0.1:4767/mcp",
             "oauth": false,
             "headers": {
-              "Authorization": "Bearer {env:STEERHOLM_KEY}"
+              "Authorization": "Bearer steer_sk_..."
             }
           }
         }
@@ -140,9 +138,8 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     }
     ```
 
-    OpenCode reads the key from the `STEERHOLM_KEY` environment variable
-    (`{env:NAME}`). `"oauth": false` stops it trying OAuth, which Steerholm
-    doesn't use. See the [OpenCode MCP docs](https://opencode.ai/docs/mcp-servers/).
+    `"oauth": false` stops it trying OAuth, which Steerholm doesn't use. See the
+    [OpenCode MCP docs](https://opencode.ai/docs/mcp-servers/).
   </Tab>
   <Tab title="Codex">
     The Codex CLI, its IDE extension and the ChatGPT desktop app share one config:
@@ -151,14 +148,10 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     ```toml
     [mcp_servers.steerholm]
     url = "http://127.0.0.1:4767/mcp"
-    bearer_token_env_var = "STEERHOLM_KEY"
+    http_headers = { "Authorization" = "Bearer steer_sk_..." }
     ```
 
-    Codex sends the value of the `STEERHOLM_KEY` environment variable as
-    `Authorization: Bearer …`, which keeps the key out of the file. To put it in
-    the file instead, use
-    `http_headers = { "Authorization" = "Bearer steer_sk_..." }`. See the
-    [Codex MCP docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+    See the [Codex MCP docs](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
   </Tab>
 
   <Tab title="Goose">
@@ -240,6 +233,12 @@ The rest is just *where* each agent keeps its config and *what* it names the ent
     [Open WebUI MCP docs](https://docs.openwebui.com/features/tools/mcp).
   </Tab>
 </Tabs>
+
+<Note>
+  If the config file is shared or committed, such as a project's config file,
+  it's better to supply the key from an environment variable, so it stays out of
+  the file. Check your agent's documentation for how.
+</Note>
 
 <Note>
   Steerholm listens on `127.0.0.1:4767`, loopback only, over plain HTTP. For a

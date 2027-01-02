@@ -8,26 +8,36 @@ you allow: a resource, an agent, and your rules between them.
 
 Before you start:
 
-- [Steerholm is installed](/getting-started/installation), and `holm status` says
-  `Daemon is running.`
-- [uv](https://docs.astral.sh/uv/) is installed: step 1 runs the git MCP server
-  with `uvx`.
+- [Steerholm is installed](/getting-started/installation) and running. This
+  should say `Daemon is running.`
+
+  ```bash
+  holm status
+  ```
+- [uv](https://docs.astral.sh/uv/) is installed: step 1 runs the PostgreSQL MCP
+  server with `uvx`.
+- You have a PostgreSQL database you can connect to, and its connection string.
 
 ## 1. Connect a resource
 
+Add your database's MCP server, with your own connection string in place of this
+one:
+
 ```bash
-holm add server git --command "uvx mcp-server-git"
+holm add server db --command "uvx postgres-mcp" --env "DATABASE_URI=postgresql://user:pass@localhost/app"
 ```
 
-This connects your git repositories to the plane through the
-[git MCP server](https://github.com/modelcontextprotocol/servers/tree/main/src/git) —
-structured git tools (history, diffs, commits). For remote servers and more, see
+This connects your database to the plane through
+[postgres-mcp](https://github.com/crystaldba/postgres-mcp), which gives tools to
+look at the database's structure and to run SQL. The connection string stays with
+Steerholm, which never passes it to the agent: through Steerholm, the agent
+reaches the database only through the grants you give it. For remote servers and more, see
 [Connect a resource](/guides/connect-a-resource).
 
 Confirm it's running and see the tools it gives:
 
 ```bash
-holm show server git
+holm show server db
 ```
 
 It shows `starting` until it is up — the first time, `uvx` downloads the server
@@ -47,15 +57,23 @@ It prints an access key starting `steer_sk_`. You'll paste it in step 4.
 
 ## 3. Grant access
 
+Let `my-agent` list the tables in the `public` schema:
+
 ```bash
-holm grant my-agent git \
-  --tool "git_log" --args "repo_path=/home/user/projects/**"
+holm grant my-agent db --tool "list_objects" --args "schema_name=public"
 ```
 
-This lets `my-agent` read commit history (`git_log`) — but only for repos under
-`/home/user/projects/`. Every other tool (`git_commit`, `git_reset`, …) is denied
-by default, so the agent can inspect history but structurally cannot change it.
-Replace `/home/user/projects` with your own folder. More on granting is in
+And see each one's columns, constraints and indexes:
+
+```bash
+holm grant my-agent db --tool "get_object_details" --args "schema_name=public"
+```
+
+The agent can now see how the `public` schema is built, enough to write a query
+or a migration that fits it, but nothing else: every other schema is refused,
+and every other tool (`execute_sql`, `list_schemas`, …) is denied by default, so
+through Steerholm it can't read your data or change anything. Replace `public` with your own
+schema if it's another one. More on granting is in
 [Grant access](/guides/grant-access).
 
 ## 4. Point your agent at Steerholm
@@ -74,38 +92,65 @@ allows.
 
 ## 5. Verify it works
 
-Your agent should now list the tools its policy allows. If none appear,
-see [Troubleshooting](/guides/troubleshooting).
+Your agent should now list two Steerholm tools, `list_objects` and
+`get_object_details`. If it lists none, see
+[Troubleshooting](/guides/troubleshooting).
 
-Once it starts working, see what it actually did:
+Then ask it about your schema, such as "which tables are in the database, and
+what columns does `orders` have?" with one of your own tables: it answers through
+those two tools. Ask it about another schema, such as "what tables are in the
+`audit` schema?", and the call is refused:
+`Argument 'schema_name' value 'audit' does not satisfy policy.` Ask it to run a
+query, and it can't: it has no tool that runs SQL.
+
+If it answers with a database connection error instead, the connection string is
+wrong. Set it again:
 
 ```bash
-holm log             # every call, and whether it was allowed
-holm log --follow    # watch them as they happen
+holm modify server db --env "DATABASE_URI=postgresql://..."
+```
+
+Each call the agent made is recorded, allowed or refused (asking for a query made
+none). See what it did.
+
+Every call, and whether it was allowed:
+
+```bash
+holm log
+```
+
+Watch them as they happen:
+
+```bash
+holm log --follow
 ```
 
 ## What happens at runtime
 
 ```
-Agent sends: call_tool("git_log", {"repo_path": "/home/user/projects/app"})
+Agent sends: call_tool("get_object_details", {"schema_name": "public", "object_name": "orders"})
   → the agent sends an HTTP request to http://127.0.0.1:4767/mcp
   → daemon resolves the agent from its access key
-  → daemon checks policy: git allowed, git_log granted, repo_path matches /home/user/projects/**
-  → calls git_log on the git MCP server
-  → returns the commit log to the agent
+  → daemon checks policy: db allowed, get_object_details granted, schema_name matches public
+  → calls get_object_details on the PostgreSQL MCP server
+  → returns the table's columns, constraints and indexes to the agent
 ```
 
 If the agent tries something unauthorized:
 
 ```
-Agent sends: call_tool("git_commit", {"repo_path": "/home/user/projects/app", "message": "..."})
-  → policy check fails: git_commit is not granted
-  → returns AUTHORIZATION_DENIED: an error result saying the tool is not allowed
-  → agent receives it, does not retry
+Agent sends: call_tool("list_objects", {"schema_name": "audit"})
+  → policy check fails: schema_name 'audit' does not match public
+  → returns an error result: Argument 'schema_name' value 'audit' does not satisfy policy.
+  → the agent receives it; nothing reaches the database
 ```
 
-Both outcomes are recorded. `holm log --status denied` shows the refusal above,
-with the reason that produced it — see the [audit log](/reference/audit-log).
+Both outcomes are recorded. To see the refusal above, with the reason that
+produced it (see the [audit log](/reference/audit-log)):
+
+```bash
+holm log --status denied
+```
 
 ## Next steps
 

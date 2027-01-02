@@ -12,7 +12,7 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 Steerholm now installs once per machine, as system services, instead of per
 user. Installing or updating moves a per-user install into it: see
-[Moving from a per-user install](https://docs.steerholm.ai/getting-started/installation#moving-from-a-per-user-install).
+[Upgrade](https://docs.steerholm.ai/getting-started/installation#upgrade).
 
 ### Added
 

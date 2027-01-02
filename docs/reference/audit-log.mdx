@@ -81,9 +81,16 @@ The file count bounds disk use; the age sets how long history is kept. With the
 defaults that is a 50 MB ceiling and no time limit — so on a busy install the
 oldest entries are dropped once the ceiling is reached.
 
+Show the current limits:
+
 ```bash
-holm log config                    # show the current limits
-holm log set --max-age-days 30     # keep a month of history
+holm log config
+```
+
+Keep a month of history:
+
+```bash
+holm log set --max-age-days 30
 ```
 
 <Note>

@@ -24,11 +24,15 @@ Steerholm starts as you from a command, and a **remote server** (`--url`), which
 it connects to over HTTP. Give `--command` for one or `--url` for the other — the
 type is inferred.
 
-```bash
-# Stdio — Steerholm launches the process
-holm add server git --command "uvx mcp-server-git"
+Stdio — Steerholm launches the process:
 
-# Remote — Steerholm connects to an already-running HTTP server
+```bash
+holm add server git --command "uvx mcp-server-git"
+```
+
+Remote — Steerholm connects to an already-running HTTP server:
+
+```bash
 holm add server remote-api --url "http://localhost:8000/mcp"
 ```
 
@@ -53,11 +57,16 @@ holm add server db \
 ## Confirm it's running
 
 `list servers` shows every server, whether it's a stdio or remote server, and its
-live status; `show server` adds the tools it provides and which agents have been
-granted access:
+live status:
 
 ```bash
 holm list servers
+```
+
+`show server` adds the tools a server provides and which agents have been
+granted access:
+
+```bash
 holm show server git
 ```
 
@@ -68,10 +77,16 @@ never comes up, see [Troubleshooting](/guides/troubleshooting).
 
 ## Add more than one
 
-Connect as many resources as you need:
+Connect as many resources as you need, each with its own `holm add server`. A
+folder, through a stdio server:
 
 ```bash
 holm add server filesystem --command "npx -y @modelcontextprotocol/server-filesystem ~/docs"
+```
+
+Another remote server:
+
+```bash
 holm add server internal-api --url "http://localhost:9000/mcp"
 ```
 
@@ -81,10 +96,16 @@ Setting those rules is covered in [Grant access](/guides/grant-access).
 ## Change a server
 
 Change a server's command, URL, or environment in place. It keeps its id and every
-agent's grants, and the daemon restarts it with the new settings:
+agent's grants, and the daemon restarts it with the new settings. To point it at
+a different command:
 
 ```bash
 holm modify server git --command "uvx mcp-server-git --repository /srv/app"
+```
+
+To add one variable and drop another:
+
+```bash
 holm modify server db --env "DATABASE_URI=postgresql://..." --unset OLD_VAR
 ```
 

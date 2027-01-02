@@ -30,22 +30,41 @@ irm https://releases.steerholm.ai/download/latest/install.ps1 | iex
 
 It installs the daemon as a system service that starts at boot, adds you to the `steerholm` group, and starts the daemon. No Python or package manager is required.
 
-**Linux and Windows:** sign out and back in once so the group applies. Then `holm status` should say `Daemon is running.`
+**Linux and Windows:** sign out and back in once so the group applies.
+
+Then check that the daemon is running:
+
+```bash
+holm status
+```
 
 To check a release's signature before installing it, see
 [A first install, checked by hand](https://docs.steerholm.ai/reference/release-signatures#a-first-install-checked-by-hand).
 
 ## Quick Start
 
+1. Connect a resource (its MCP server), here a PostgreSQL database, with your own connection string:
+
 ```bash
-# 1. Connect a resource (its MCP server)
-holm add server git --command "uvx mcp-server-git"
+holm add server db --command "uvx postgres-mcp" --env "DATABASE_URI=postgresql://user:pass@localhost/app"
+```
 
-# 2. Add an agent (prints its access key once)
+2. Add an agent (prints its access key once):
+
+```bash
 holm add agent my-agent
+```
 
-# 3. Grant it scoped access
-holm grant my-agent git --tool "git_log" --args "repo_path=/home/user/projects/**"
+3. Grant it scoped access: the tables of the `public` schema, and their columns, but no SQL:
+
+```bash
+holm grant my-agent db --tool "list_objects" --args "schema_name=public"
+```
+
+And let it see each table's columns:
+
+```bash
+holm grant my-agent db --tool "get_object_details" --args "schema_name=public"
 ```
 
 Then configure your agent with its access key, sent as
@@ -64,6 +83,10 @@ Then configure your agent with its access key, sent as
   }
 }
 ```
+
+If the config file is shared or committed, it's better to supply the key from an
+environment variable, so it stays out of the file. Check your agent's
+documentation for how.
 
 For other agents, see [Add an agent](https://docs.steerholm.ai/guides/add-an-agent).
 

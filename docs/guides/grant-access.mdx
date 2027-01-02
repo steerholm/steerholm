@@ -14,28 +14,42 @@ and a server both exist ([add an agent](/guides/add-an-agent),
 Grants are additive — each `grant` adds a rule to the agent's policy, and a call
 is allowed if any grant on that server allows it, so a broad grant is not
 narrowed by a constrained one on the same tool. Grant a whole server, a specific
-tool, or a tool constrained by its arguments:
+tool, or a tool constrained by its arguments.
+
+Every tool on the server:
 
 ```bash
-# every tool on the server
 holm grant my-agent git
+```
 
-# one tool
+One tool:
+
+```bash
 holm grant my-agent git --tool "git_log"
+```
 
-# one tool, constrained by argument
+One tool, constrained by argument:
+
+```bash
 holm grant my-agent git --tool "git_diff" --args "repo_path=/home/user/projects/**"
 ```
 
 See [Permissions](/concepts/permissions) for the full glob/regex argument syntax.
 
+Some agents list tools only when they connect: after a new grant, reconnect (or
+restart) an agent that's already connected to see the new tools.
+
 ## Revoke access
 
-```bash
-# remove the grants on tool pattern git_log
-holm revoke my-agent git --tool "git_log"
+Remove the grants on tool pattern git_log:
 
-# remove all of the agent's access to a server
+```bash
+holm revoke my-agent git --tool "git_log"
+```
+
+Remove all of the agent's access to a server:
+
+```bash
 holm revoke my-agent git
 ```
 
@@ -66,11 +80,18 @@ holm show server git
 
 ## See what an agent did
 
-Every call an agent makes is recorded, with whether it was allowed and why:
+Every call an agent makes is recorded, with whether it was allowed and why.
+
+Its recent calls:
 
 ```bash
-holm log --agent my-agent                  # its recent calls
-holm log --agent my-agent --status denied  # only what was refused
+holm log --agent my-agent
+```
+
+Only what was refused:
+
+```bash
+holm log --agent my-agent --status denied
 ```
 
 See the [audit log](/reference/audit-log) for the record format.
