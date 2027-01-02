@@ -1,0 +1,1 @@
+The '{/* release-keys' comment in release-signatures.mdx must be on one line.
