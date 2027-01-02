@@ -19,24 +19,26 @@ command goes through the daemon.
 | [Environment file](#the-daemons-environment) | `/etc/steerholm/environment` | `/etc/steerholm/environment` | `%ProgramData%\Steerholm\environment` |
 | Admin channel | `/run/steerholm/daemon/admin.sock` | `/var/run/steerholm/daemon/admin.sock` | `\\.\pipe\steerholm` |
 
-```bash State directory
+```text State directory
 config.json
 events-000001.jsonl     # audit log (rotated)
 events-000002.jsonl
 migrations/
 └── version             # the schema this state is in
-.pre-migration/         # after an upgrade: the state as it was before it
+.pre-migration/         # after an upgrade of the stored data: the state as it was before it
 policies/
 ├── agt_9f2a1c4e7b3d05a1.json
 └── agt_5c30bb81f6e2d94a.json
 installed-version       # the version that set up the system install
 ```
 
-`config.json` holds the bcrypt hash of each agent's access key. A hash verifies a
-key; it cannot be turned back into one, and the raw key is shown once at creation
-and never stored. `.pre-migration` is the state as it was before the last
-upgrade changed its format — see
-[Upgrading stored data](#upgrading-stored-data).
+- `config.json` holds the bcrypt hash of each agent's access key. A hash
+  verifies a key; it cannot be turned back into one, and the raw key is shown
+  once at creation and never stored.
+- Each file in `policies/` is one agent's grants: see
+  [Policy format](/reference/policy-format).
+- `.pre-migration` is the state as it was before the last upgrade of the stored
+  data changed its format: see [Upgrading stored data](#upgrading-stored-data).
 
 The admin channel is how the CLI reaches the running daemon. Only members of the
 `steerholm` group and administrators (from an elevated prompt on Windows) can
@@ -53,8 +55,8 @@ The CLI keeps one file of its own, per person: a cached "update available" check
 | | Daemon | Spawner (administrators only) |
 |---|---|---|
 | Linux | `sudo journalctl -u steerholm` | `sudo journalctl -u steerholm-spawner` |
-| macOS | `daemon/daemon.log`, and `daemon.err` for what it writes before its log is set up | `spawner/` |
-| Windows | `daemon\daemon.log` | `spawner\` |
+| macOS | `/Library/Logs/Steerholm/daemon/daemon.log`, and `/Library/Logs/Steerholm/daemon.err` for what it writes before its log is set up | `/Library/Logs/Steerholm/spawner/` |
+| Windows | `%ProgramData%\Steerholm\logs\daemon\daemon.log` | `%ProgramData%\Steerholm\logs\spawner\` |
 
 On macOS and Windows, members of the `steerholm` group can read the daemon's log;
 the spawner's log holds your servers' error output, so only administrators can.
@@ -99,7 +101,7 @@ connections, to remote (`--url`) servers, use the environment file: set a proxy
 there if they need one. A proxy set only in your OS's network settings is not
 used.
 
-```bash
+```ini
 # One KEY=VALUE per line, the value as it is: no quotes, $ or backslashes.
 HTTPS_PROXY=http://proxy.example.com:3128
 NO_PROXY=localhost,127.0.0.1
@@ -159,7 +161,7 @@ log](/reference/audit-log) file. On Windows only the daemon's account, SYSTEM an
 Administrators have access. So `--env` secrets, agent policies, grants, and
 recorded activity aren't readable by anyone else on the machine, members of the
 `steerholm` group included: they reach them only through the daemon. Steerholm
-re-applies these permissions on startup and on every upgrade.
+re-applies these permissions on startup and on every update.
 
 `config.json`, the policy files and the schema marker are written whole — to a
 temporary file, flushed to disk, then renamed into place — and as UTF-8, so a

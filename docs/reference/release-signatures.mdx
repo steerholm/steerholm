@@ -50,6 +50,102 @@ The current keys:
 
 {/* /release-keys */}
 
+## A first install, checked by hand
+
+The install script trusts its HTTPS download, like other install scripts: it
+comes from the same place as the release, so a check inside it would add
+nothing. To check a first install yourself, download the install script and
+the archive for your system from the release you want, with `checksums.txt`
+and its signature, check them, then run that script on that archive. Set `R` to
+the release's downloads:
+
+```bash
+R="https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>"
+```
+
+Download the files (on a Mac the archive is `steerholm-darwin-arm64.tar.gz`):
+
+```bash
+curl -fsSL -O "$R/checksums.txt" -O "$R/checksums.txt.<KEY ID>.minisig" \
+  -O "$R/install.sh" -O "$R/steerholm-linux-x64.tar.gz"
+```
+
+Check the signature of `checksums.txt`:
+
+```bash
+minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
+```
+
+Check that the trusted comment minisign prints names the release you downloaded.
+This checks the Ed25519 signature, the one `holm update` checks. To check the
+SLH-DSA one too, download `checksums.txt.<KEY ID>.minisig2` and check it as in
+[Checking a release by hand](#checking-a-release-by-hand).
+
+Check the files against it; `install.sh` and the archive must both say `OK`:
+
+```bash
+sha256sum --check --ignore-missing checksums.txt
+```
+
+On a Mac, which has `shasum` instead:
+
+```bash
+shasum -a 256 --check --ignore-missing checksums.txt
+```
+
+Then run the script on the archive (it asks for sudo):
+
+```bash
+STEERHOLM_LOCAL_ARCHIVE="$PWD/steerholm-linux-x64.tar.gz" bash install.sh
+```
+
+On Windows, in PowerShell as an administrator, with minisign 2's
+`minisign.exe` on your `PATH`, set `$R` to the release's downloads:
+
+```powershell
+$R = 'https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>'
+```
+
+Download the files:
+
+```powershell
+foreach ($f in 'checksums.txt', 'checksums.txt.<KEY ID>.minisig', 'install.ps1', 'steerholm-windows-x64.zip') {
+    Invoke-WebRequest "$R/$f" -OutFile $f -UseBasicParsing
+}
+```
+
+Check the signature of `checksums.txt`:
+
+```powershell
+minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
+```
+
+Check that the trusted comment it prints names the release you downloaded.
+
+Check the files against it; both must say `OK`:
+
+```powershell
+foreach ($f in 'install.ps1', 'steerholm-windows-x64.zip') {
+    $want = (Select-String -Path checksums.txt -Pattern " \*?$([regex]::Escape($f))$").Line.Split()[0]
+    if ((Get-FileHash $f -Algorithm SHA256).Hash -eq $want) { "$f OK" } else { "$f FAILED" }
+}
+```
+
+Point the install script at the archive:
+
+```powershell
+$env:STEERHOLM_LOCAL_ARCHIVE = "$PWD\steerholm-windows-x64.zip"
+```
+
+Then run it:
+
+```powershell
+Get-Content .\install.ps1 -Raw | iex
+```
+
+That runs the script you checked as the install command runs its
+download, so PowerShell's script policy doesn't apply to it.
+
 ## Checking a release by hand
 
 With minisign 2, download `checksums.txt`, its signatures and the files you
@@ -69,6 +165,12 @@ And the files you downloaded, against `checksums.txt`:
 
 ```bash
 sha256sum --check --ignore-missing checksums.txt
+```
+
+On a Mac, which has `shasum` instead:
+
+```bash
+shasum -a 256 --check --ignore-missing checksums.txt
 ```
 
 Check that the trusted comment minisign prints names the release you downloaded.
@@ -140,88 +242,3 @@ minisign -Vm keys.<n>.txt -x keys.<n>.txt.<KEY ID>.minisig2 -P <rotation SLH-DSA
 Check that the trusted comment minisign prints is `steerholm keys <n>`, and
 that the file's first line is the same. Its main keys then sign the releases
 that follow.
-
-## A first install, checked by hand
-
-The install script trusts its HTTPS download, like other install scripts: it
-comes from the same place as the release, so a check inside it would add
-nothing. To check a first install yourself, download the install script and
-the archive for your system from the release you want, with `checksums.txt`
-and its signature, check them, then run that script on that archive. Set `R` to
-the release's downloads:
-
-```bash
-R="https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>"
-```
-
-Download the files:
-
-```bash
-curl -fsSL -O "$R/checksums.txt" -O "$R/checksums.txt.<KEY ID>.minisig" \
-  -O "$R/install.sh" -O "$R/steerholm-linux-x64.tar.gz"
-```
-
-Check the signature of `checksums.txt`:
-
-```bash
-minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
-```
-
-Check the files against it; `install.sh` and the archive must both say `OK`:
-
-```bash
-sha256sum --check --ignore-missing checksums.txt
-```
-
-Then run the script on the archive (it asks for sudo):
-
-```bash
-STEERHOLM_LOCAL_ARCHIVE="$PWD/steerholm-linux-x64.tar.gz" bash install.sh
-```
-
-On a Mac the archive is `steerholm-darwin-arm64.tar.gz`.
-
-On Windows, in PowerShell as an administrator, with minisign 2's
-`minisign.exe` on your `PATH`, set `$R` to the release's downloads:
-
-```powershell
-$R = 'https://releases.steerholm.ai/download/<the release, e.g. v0.2.0>'
-```
-
-Download the files:
-
-```powershell
-foreach ($f in 'checksums.txt', 'checksums.txt.<KEY ID>.minisig', 'install.ps1', 'steerholm-windows-x64.zip') {
-    Invoke-WebRequest "$R/$f" -OutFile $f -UseBasicParsing
-}
-```
-
-Check the signature of `checksums.txt`:
-
-```powershell
-minisign -Vm checksums.txt -x checksums.txt.<KEY ID>.minisig -P <main Ed25519 key>
-```
-
-Check the files against it; both must say `OK`:
-
-```powershell
-foreach ($f in 'install.ps1', 'steerholm-windows-x64.zip') {
-    $want = (Select-String -Path checksums.txt -Pattern " \*?$([regex]::Escape($f))$").Line.Split()[0]
-    if ((Get-FileHash $f -Algorithm SHA256).Hash -eq $want) { "$f OK" } else { "$f FAILED" }
-}
-```
-
-Point the install script at the archive:
-
-```powershell
-$env:STEERHOLM_LOCAL_ARCHIVE = "$PWD\steerholm-windows-x64.zip"
-```
-
-Then run it:
-
-```powershell
-Get-Content .\install.ps1 -Raw | iex
-```
-
-That runs the script you checked as the install command runs its
-download, so PowerShell's script policy doesn't apply to it.

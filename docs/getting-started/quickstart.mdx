@@ -127,7 +127,7 @@ holm log --follow
 
 ## What happens at runtime
 
-```
+```text
 Agent sends: call_tool("get_object_details", {"schema_name": "public", "object_name": "orders"})
   → the agent sends an HTTP request to http://127.0.0.1:4767/mcp
   → daemon resolves the agent from its access key
@@ -138,7 +138,7 @@ Agent sends: call_tool("get_object_details", {"schema_name": "public", "object_n
 
 If the agent tries something unauthorized:
 
-```
+```text
 Agent sends: call_tool("list_objects", {"schema_name": "audit"})
   → policy check fails: schema_name 'audit' does not match public
   → returns an error result: Argument 'schema_name' value 'audit' does not satisfy policy.

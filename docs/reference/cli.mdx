@@ -23,8 +23,8 @@ Commands read verb-first — `holm <verb> <object> [name]`, where the object is
 | [`holm version`](#holm-version), [`update`](#holm-update) | Show the version, update in place |
 
 Every command that reads or changes servers, agents, grants or the log asks the
-running daemon, over a local channel only members of the `steerholm` group can
-use (see [Who can use Steerholm](/getting-started/installation#who-can-use-steerholm)). With the daemon
+running daemon, over the admin channel, which only members of the `steerholm`
+group can use (see [Who can use Steerholm](/getting-started/installation#who-can-use-steerholm)). With the daemon
 stopped they print `Error: The daemon is not running. Start it with holm start.`
 and change nothing. With `STEERHOLM_CONFIG_DIR` set, they ask the daemon serving
 that folder instead, and say `No daemon is serving <folder>` when none does (see
@@ -378,7 +378,7 @@ Show how much history the log keeps, and where it lives. Read-only.
 holm log config
 ```
 
-```
+```text
 Audit log
   Files:         /var/lib/steerholm/events-*.jsonl
   Max files:     5
@@ -481,12 +481,15 @@ holm status
 Run a daemon of your own in the foreground, as you rather than as the service, with
 its state in your own folder (see [A daemon of your
 own](/reference/configuration#a-daemon-of-your-own)). Useful for development —
-logs go to stderr. Like the service, it upgrades the stored data before it reads
-it. It refuses to start while another Steerholm daemon holds the port (`Port 4767 is
-already in use. Is another Steerholm instance running?`) or the admin channel
-(`Another Steerholm daemon is already running for this account`; on Windows, `on
-this machine`). If the stored data cannot be upgraded or loaded,
-it keeps running and gives the reason to every `holm` command.
+logs go to stderr.
+
+- Like the service, it upgrades the stored data before it reads it. If the stored
+  data cannot be upgraded or loaded, it keeps running and gives the reason to
+  every `holm` command.
+- It refuses to start while another Steerholm daemon holds the port
+  (`Port 4767 is already in use. Is another Steerholm instance running?`) or the
+  admin channel (`Another Steerholm daemon is already running for this account`;
+  on Windows, `on this machine`).
 
 On the default port:
 
@@ -524,19 +527,22 @@ holm version
 
 ### holm update
 
-Update Steerholm in place from a GitHub release (the latest by default). It
-checks the release's signed checksums (see
-[Release signatures](/reference/release-signatures)), downloads the release's
-install script and archive, checks both against those checksums, and runs the
-script on that archive as an administrator (asking for `sudo`, or a UAC prompt on
-Windows) — which installs the new binaries and restarts the services; the daemon
-brings your stored data up to the new version's format as it starts.
-Pre-releases are never installed unless you name one with `--tag`, or reinstall
-the installed one with `--reinstall`. It refuses
-while `STEERHOLM_CONFIG_DIR` is set; `--check` still works.
+Update Steerholm in place from a release, the latest by default. It:
+
+1. Checks the release's signed checksums (see
+   [Release signatures](/reference/release-signatures)).
+2. Downloads the release's install script and archive, and checks both against
+   those checksums.
+3. Runs the script on that archive as an administrator (asking for `sudo`, or a
+   UAC prompt on Windows), which installs the new binaries and restarts the
+   services. The daemon brings your stored data up to the new version's format
+   as it starts.
 
 It never installs a release older than the one installed, even with `--tag`:
-your stored data may already be in a newer format.
+your stored data may already be in a newer format. Pre-releases are never
+installed unless you name one with `--tag`, or reinstall the installed one with
+`--reinstall`. It refuses while `STEERHOLM_CONFIG_DIR` is set; `--check` still
+works.
 
 Install the latest release:
 

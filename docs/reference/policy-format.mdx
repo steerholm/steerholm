@@ -1,6 +1,6 @@
 ---
 title: Policy format
-description: JSON schema for per-agent security policies.
+description: Where each agent's grants are stored, and the JSON fields in the file.
 ---
 
 This page describes the file that holds an agent's grants, and the fields in it.
@@ -80,7 +80,7 @@ prints a server's id.
 A grant links two ids, so it lives and dies with both ends: see [Grants and
 lifetime](/concepts/permissions#grants-and-lifetime).
 
-## Upgrading from an older Steerholm
+## Updating from an older Steerholm
 
 Policies written before this format were keyed by name — `policies/<agent
 name>.json`, with server names as the permission keys. The daemon migrates them

@@ -208,10 +208,10 @@ The access key is missing, malformed, or not valid.
   agent's config with the new key.
 - If you **removed and re-created** the agent, its old key is dead even if the
   name is the same.
-- If you upgraded from a version that kept key hashes in the OS keyring and the
+- If you updated from a version that kept key hashes in the OS keyring and the
   keyring could not be read at the time, the agent has no hash to check against
   and the daemon's [log](/reference/configuration#logs) says so. Issue a fresh key
-  and update the agent with it — the upgrade has already run, so it will not
+  and update the agent with it — the upgrade of the stored data has already run, so it will not
   look in the keyring again:
 
   ```bash

@@ -11,7 +11,8 @@ allowed.
 A **grant** gives one agent tools on one server: all of them (`--tool "*"`, the
 default) or those whose name matches a pattern (`--tool "git_diff*"`), optionally
 with [argument constraints](#argument-constraints). An agent's **policy** is the
-set of grants you've given it.
+set of grants you've given it, kept in a file of its own: see
+[Policy format](/reference/policy-format).
 
 ## Default deny
 
@@ -37,11 +38,11 @@ When an agent calls a tool, Steerholm checks three things in order:
   </Step>
   <Step title="Argument check">
     Does at least one of those matching grants accept the call's arguments? Each
-    argument constraint is checked only when the call includes that argument, so
-    `--tool "*" --args "path=..."` constrains `path` wherever it appears without
-    rejecting tools that have no `path`. Within one grant, every constraint
-    must pass; across grants, one passing grant is enough, so a grant on a tool
-    without constraints allows it whatever other grants on it constrain. If no
+    argument constraint is checked only when the call includes that argument
+    (see [Argument constraints](#argument-constraints)). Within one grant, every
+    argument constraint must pass; across grants, one passing grant is enough, so
+    a grant on a tool without argument constraints allows it whatever other
+    grants on it constrain. If no
     matching grant accepts the arguments → `AUTHORIZATION_DENIED`.
   </Step>
 </Steps>
@@ -75,10 +76,10 @@ it: `path=re:/srv/data` also allows `/srv/database` and
 (`$` also matches before a final newline). The `..` rule for globs doesn't apply
 to a regex.
 
-A constraint applies only when the call passes that argument: a call that leaves
-the argument out isn't checked against it, so a `--tool "*"` grant constrained
-on `path` still allows tools that take no `path`. To hold a tool to a value, constrain an
-argument the tool requires.
+An argument constraint applies only when the call passes that argument: a call
+that leaves the argument out isn't checked against it, so a `--tool "*"` grant
+constrained on `path` still allows tools that take no `path`. To hold a tool to a
+value, constrain an argument the tool requires.
 
 `holm grant` refuses a pattern or regular expression that can't be used, such as
 `[z-a]`. One already in a policy, from an earlier version, matches nothing, and

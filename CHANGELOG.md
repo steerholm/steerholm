@@ -12,7 +12,7 @@ tagging it. At tag time, rename `[Unreleased]` to the version and date.
 
 Steerholm now installs once per machine, as system services, instead of per
 user. Installing or updating moves a per-user install into it: see
-[Upgrade](https://docs.steerholm.ai/getting-started/installation#upgrade).
+[Update](https://docs.steerholm.ai/getting-started/installation#update).
 
 ### Added
 
@@ -100,7 +100,7 @@ user. Installing or updating moves a per-user install into it: see
   variable it needs with `--env`. A server that used another variable from
   your environment needs it given with `--env`.
 - Every `holm` command that reads or changes servers, agents, grants or the
-  audit log goes to the running daemon, over a local channel only members of
+  audit log goes to the running daemon, over the admin channel, which only members of
   the `steerholm` group can use, and the daemon applies a change as part of the request. With the
   daemon stopped they say so and change nothing; before, they read and wrote
   the files directly and a change applied when the daemon next started.
@@ -131,7 +131,7 @@ user. Installing or updating moves a per-user install into it: see
   `%LOCALAPPDATA%\steerholm\bin`.
 - `holm migrate`, which the installers used to run. The daemon does it.
 - The `control-token` file and the daemon's HTTP control route. The CLI reaches
-  the daemon over the local channel instead; the daemon deletes a token left by
+  the daemon over the admin channel instead; the daemon deletes a token left by
   an earlier version when it starts.
 
 ### Fixed

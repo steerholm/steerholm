@@ -3,7 +3,7 @@ title: Installation
 description: Install Steerholm and start the daemon.
 ---
 
-This page covers installing Steerholm, who can use it, upgrading and
+This page covers installing Steerholm, who can use it, updating and
 uninstalling. Steerholm installs once per machine, as the **system install**: the
 daemon runs as a system service under its own account and starts at boot, and you
 control it with the `holm` CLI.
@@ -114,7 +114,24 @@ net localgroup steerholm <user> /add
 </CodeGroup>
 
 Anyone outside the group is refused: `Only members of the steerholm group can use
-Steerholm on this machine.` Someone removed from the group loses access at once.
+Steerholm on this machine.` To take someone's access away, an administrator
+removes them from the group; they can no longer use `holm`:
+
+<CodeGroup>
+
+```bash Linux
+sudo gpasswd -d <user> steerholm
+```
+
+```bash macOS
+sudo dseditgroup -o edit -d <user> -t user steerholm
+```
+
+```powershell Windows (as an administrator)
+net localgroup steerholm <user> /delete
+```
+
+</CodeGroup>
 
 <Warning>
   Members of the group trust each other: any member can change any server,
@@ -122,7 +139,7 @@ Steerholm on this machine.` Someone removed from the group loses access at once.
   programs as you. See [Security model](/concepts/security-model).
 </Warning>
 
-## Upgrade
+## Update
 
 Update to the latest release in place:
 
@@ -141,12 +158,18 @@ It:
    starts (see [Upgrading stored data](/reference/configuration#upgrading-stored-data)).
 
 Servers, agents, keys and grants carry over. If the daemon does not come up, the
-installer says where its log is; a failed upgrade leaves your data as it was.
+installer says where its log is; a failed upgrade of the stored data leaves it as it was.
 Running the install script again does the same.
 
 Steerholm updates only forward: neither `holm update` nor the install script
 installs a release older than the one installed, since your stored data may
 already be in a newer format.
+
+To install a specific release rather than the latest, name it:
+
+```bash
+holm update --tag <the release, e.g. v0.2.0>
+```
 
 To finish an install that stopped partway, reinstall the installed version:
 
