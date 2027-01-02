@@ -12,9 +12,10 @@ name: Tests
 # The update paths change rarely and are the slowest to get runners for.
 # `upgrade` runs when the workflow is dispatched on main and when asked for
 # (`gh workflow run tests.yml --ref <branch> -f update_paths=true`).
-# `self-update` updates the release before the latest to the latest: it tests
-# the published releases, not the commit under test, so it runs only when the
-# workflow is dispatched on main. Dispatch the workflow on main before tagging.
+# `self-update` updates the latest release to a newer published one (a
+# pre-release included): it tests the published releases, not the commit under
+# test, so it runs only when the workflow is dispatched on main. The release
+# workflow dispatches it after each release, with its tag.
 
 on:
   pull_request:
@@ -24,6 +25,10 @@ on:
         description: "Also run the upgrade job on this branch"
         type: boolean
         default: false
+      release_tag:
+        description: "The release self-update tests (the release workflow passes its tag; default: the newest)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -402,9 +407,10 @@ jobs:
           publish_branch: gh-pages
           keep_files: true
 
-  # Real self-update between published releases (network path): the release
-  # before the latest updates itself to the latest. It tests the published
-  # releases, not this commit, so only when dispatched on main.
+  # Real self-update between published releases (network path): a release or
+  # pre-release, updated to from the latest release below it, the one users
+  # update from. It tests the published releases, not this commit, so only when
+  # dispatched on main (the release workflow dispatches it after each release).
   self-update:
     if: github.ref == 'refs/heads/main'
     strategy:
@@ -415,65 +421,122 @@ jobs:
     timeout-minutes: 15
     steps:
       # The published release is installed with ITS OWN installer, as a user
-      # gets it. The checkout's installer belongs to the unreleased build and
-      # runs steps the published binary does not have (`holm migrate`).
+      # gets it. The checkout's installer belongs to the unreleased build.
       #
-      # The tag comes from an authenticated lookup and is pinned, so the
-      # published Unix installer (up to 0.1.2 it asks the GitHub API) makes no
-      # API call of its own: unauthenticated calls from shared runner
-      # addresses are rate-limited (HTTP 403).
-      - name: Resolve the latest published release and the one before it
+      # The tags come from an authenticated lookup and are pinned, so the
+      # published 0.1.x Unix installer (it asks the GitHub API) makes no API
+      # call of its own: unauthenticated calls from shared runner addresses are
+      # rate-limited (HTTP 403).
+      - name: Resolve the release under test and the latest release below it
         id: latest
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-pre-releases \
-            --exclude-drafts --limit 2 --json tagName -q '.[].tagName')
-          echo "tag=$(sed -n 1p <<<"$tags")" >> "$GITHUB_OUTPUT"
-          echo "previous=$(sed -n 2p <<<"$tags")" >> "$GITHUB_OUTPUT"
-      - name: Install the previous release, then update to the latest (Unix)
+          repo=(--repo "$GITHUB_REPOSITORY")
+          tag="$RELEASE_TAG"
+          [ -n "$tag" ] || tag=$(gh release list "${repo[@]}" --exclude-drafts --limit 1 \
+            --json tagName -q '.[0].tagName')
+          prerelease=$(gh release view "$tag" "${repo[@]}" --json isPrerelease -q .isPrerelease)
+          latest=$(gh release view "${repo[@]}" --json tagName -q .tagName)
+          # By version, not date: the highest release below the tag's version
+          # (v0.2.0-rc.1 and v0.2.0 both take the release before v0.2.0).
+          base="${tag%%-*}"
+          previous=$(gh release list "${repo[@]}" --exclude-drafts --exclude-pre-releases \
+              --limit 100 --json tagName -q '.[].tagName' \
+            | { grep -vxF "$base"; echo "$base"; } | sort -V \
+            | awk -v b="$base" '$0 == b { print p; exit } { p = $0 }')
+          [ -n "$previous" ] || { echo "::error::No release below $tag."; exit 1; }
+          # A pre-release, or a release that is not GitHub's latest, is reached
+          # only by its tag; the latest is found as users find it.
+          use_tag=false
+          { [ "$prerelease" = true ] || [ "$tag" != "$latest" ]; } && use_tag=true
+          echo "$previous -> $tag (by tag: $use_tag)"
+          printf 'tag=%s\nuse_tag=%s\nprevious=%s\n' "$tag" "$use_tag" "$previous" >> "$GITHUB_OUTPUT"
+      # Up to 0.1.x a release installed per user, without its service here (it
+      # needs a login session); from 0.2.0 it is a system install, with its
+      # services.
+      - name: Install the previous release, then update to the newest (Unix)
         if: runner.os != 'Windows'
         env:
           TAG: ${{ steps.latest.outputs.tag }}
+          USE_TAG: ${{ steps.latest.outputs.use_tag }}
           PREVIOUS: ${{ steps.latest.outputs.previous }}
-          # For the update's installer too, which the updater runs.
-          STEERHOLM_NO_SERVICE: "1"
         run: |
-          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREVIOUS}/install.sh" \
-            | STEERHOLM_VERSION="$PREVIOUS" bash
-          BIN="$HOME/.local/bin/holm"
+          script="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PREVIOUS}/install.sh"
+          case "$PREVIOUS" in
+            v0.1.*)
+              curl -fsSL "$script" | STEERHOLM_NO_SERVICE=1 STEERHOLM_VERSION="$PREVIOUS" bash
+              BIN="$HOME/.local/bin/holm" ;;
+            *)
+              curl -fsSL "$script" | sudo env STEERHOLM_VERSION="$PREVIOUS" bash
+              BIN=/usr/local/bin/holm ;;
+          esac
           [ "$("$BIN" version)" = "${PREVIOUS#v}" ]
-          "$BIN" update --check
-          # From 0.1.0 / 0.1.1 the installer ends the old updater whether or not
-          # it succeeded, so it exits 143 (as in tests/ci/upgrade.sh), and only
-          # its last line says the install completed.
-          rc=0; out="$("$BIN" update --yes 2>&1)" || rc=$?
-          echo "$out"
-          case "$PREVIOUS" in v0.1.0|v0.1.1) want=143 ;; *) want=0 ;; esac
-          [ "$rc" = "$want" ] || { echo "holm update exited $rc, expected $want"; exit 1; }
-          [ "$want" = 0 ] || grep -q "^Updated Steerholm to " <<<"$out" \
-            || { echo "The update's installer did not complete."; exit 1; }
-          [ "$("$BIN" version)" = "${TAG#v}" ] || { echo "Still $("$BIN" version), expected ${TAG#v}"; exit 1; }
-      - name: Install the previous release, then update to the latest (Windows)
+          args=()
+          [ "$USE_TAG" = true ] && args=(--tag "$TAG")
+          "$BIN" update --check "${args[@]}"
+          "$BIN" update --yes "${args[@]}"
+          NEW=/usr/local/bin/holm
+          # The new holm and its daemon are the ones running.
+          updated() {
+            [ "$("$NEW" version)" = "${TAG#v}" ] || { echo "Still $("$NEW" version), expected ${TAG#v}"; return 1; }
+            for _ in $(seq 1 30); do
+              curl -fsS --max-time 2 http://127.0.0.1:4767/healthz 2>/dev/null \
+                | grep -qF "\"version\":\"${TAG#v}\"" && return 0
+              sleep 1
+            done
+            echo "The daemon on 4767 is not ${TAG#v}."; return 1
+          }
+          updated
+          # The signed route over a system install: the new holm checks the
+          # release's signatures and installs it again.
+          "$NEW" update --reinstall --yes
+          updated
+      - name: Install the previous release, then update to the newest (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           TAG: ${{ steps.latest.outputs.tag }}
+          USE_TAG: ${{ steps.latest.outputs.use_tag }}
           PREVIOUS: ${{ steps.latest.outputs.previous }}
         run: |
           # Otherwise a failing native command does not stop the script, and
           # only the last one's exit code decides the step.
           $PSNativeCommandUseErrorActionPreference = $true
-          $env:STEERHOLM_NO_SERVICE = "1"
           $env:STEERHOLM_VERSION = $env:PREVIOUS
+          if ($env:PREVIOUS -like 'v0.1.*') {
+            $env:STEERHOLM_NO_SERVICE = "1"
+            $bin = Join-Path $env:LOCALAPPDATA "steerholm\bin\holm.exe"
+          } else {
+            $bin = Join-Path $env:ProgramFiles "Steerholm\holm.exe"
+          }
           $installer = Join-Path $env:RUNNER_TEMP "install.ps1"
           Invoke-WebRequest "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:PREVIOUS/install.ps1" -OutFile $installer
           powershell -ExecutionPolicy Bypass -File $installer
-          $bin = Join-Path $env:LOCALAPPDATA "steerholm\bin\holm.exe"
+          # Left set, they would pin the update's installer to the previous release.
+          Remove-Item Env:STEERHOLM_VERSION, Env:STEERHOLM_NO_SERVICE -ErrorAction SilentlyContinue
           $before = (& $bin version | Out-String).Trim()
           if ($before -ne $env:PREVIOUS.TrimStart('v')) { throw "Installed $before, expected $($env:PREVIOUS.TrimStart('v'))" }
-          & $bin update --check
-          & $bin update --yes
-          $after = (& $bin version | Out-String).Trim()
-          if ($after -ne $env:TAG.TrimStart('v')) { throw "Still $after, expected $($env:TAG.TrimStart('v'))" }
+          $extra = @()
+          if ($env:USE_TAG -eq 'true') { $extra = @('--tag', $env:TAG) }
+          & $bin update --check @extra
+          & $bin update --yes @extra
+          $new = Join-Path $env:ProgramFiles "Steerholm\holm.exe"
+          $want = $env:TAG.TrimStart('v')
+          # The new holm and its daemon are the ones running.
+          function Assert-Updated {
+            $after = (& $new version | Out-String).Trim()
+            if ($after -ne $want) { throw "Still $after, expected $want" }
+            foreach ($i in 1..30) {
+              try { if ((Invoke-RestMethod -TimeoutSec 2 http://127.0.0.1:4767/healthz).version -eq $want) { return } } catch {}
+              Start-Sleep 1
+            }
+            throw "The daemon on 4767 is not $want."
+          }
+          Assert-Updated
+          # The signed route over a system install: the new holm checks the
+          # release's signatures and installs it again.
+          & $new update --reinstall --yes
+          Assert-Updated

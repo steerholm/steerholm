@@ -223,3 +223,19 @@ jobs:
             git push --force-with-lease="refs/heads/$branch:$(git rev-parse "$ref")" \
               origin "$TAG^{commit}:refs/heads/$branch"
           fi
+
+  tests:
+    # A release made with the GITHUB_TOKEN fires no `release` event, so the Tests
+    # workflow is dispatched on main (a dispatch is the one event that token can
+    # start), where `self-update` updates the latest release below this one to
+    # it. After a pre-release too: that is how a release candidate is tested.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the Tests workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$GITHUB_REF_NAME"
